@@ -50,8 +50,11 @@ export function loadPlayerAssets(): Promise<LoadedPlayerAssets> {
   if (cachedAssetsPromise) return cachedAssetsPromise;
 
   cachedAssetsPromise = (async () => {
+    const rawBase = import.meta.env.BASE_URL || '/';
+    const base = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
+
     const dracoLoader = new DRACOLoader();
-    dracoLoader.setDecoderPath('/draco/');
+    dracoLoader.setDecoderPath(`${base}draco/`);
     dracoLoader.preload();
 
     const gltfLoader = new GLTFLoader();
@@ -60,14 +63,14 @@ export function loadPlayerAssets(): Promise<LoadedPlayerAssets> {
     const [gltf, bodyBwImg, bodyDetailsImg] = await Promise.all([
       new Promise<{ scene: THREE.Group; animations: THREE.AnimationClip[] }>((resolve, reject) => {
         gltfLoader.load(
-          '/models/player.glb',
+          `${base}models/player.glb`,
           (res) => resolve({ scene: res.scene, animations: res.animations }),
           undefined,
           (err) => reject(err)
         );
       }),
-      loadImage('/models/textures/body-bw.png'),
-      loadImage('/models/textures/body-details.png'),
+      loadImage(`${base}models/textures/body-bw.png`),
+      loadImage(`${base}models/textures/body-details.png`),
     ]);
 
     const shirtOverlayImg = extractMaterialImage(gltf.scene, 'Shirt_Material');
