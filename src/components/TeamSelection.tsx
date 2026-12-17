@@ -1,0 +1,327 @@
+import React from 'react';
+import { CLUBS, PLAYERS } from '../data/gameData';
+import { ClubId, FormationId, KitVariant, MatchSelection } from '../types/game';
+import { soundFx } from '../utils/soundFx';
+
+interface TeamSelectionProps {
+  selection: MatchSelection;
+  onUpdateSelection: (patch: Partial<MatchSelection>) => void;
+  onStartMatch: () => void;
+  onBack: () => void;
+}
+
+const FORMATIONS: { id: FormationId; label: string; style: string; nodes: { x: number; y: number; label: string }[] }[] = [
+  {
+    id: '4-2-3-1',
+    label: '4-2-3-1 Counter',
+    style: 'Explosive wing transition with central playmaker',
+    nodes: [
+      { x: 10, y: 50, label: 'GK' },
+      { x: 28, y: 22, label: 'LB' },
+      { x: 28, y: 78, label: 'CB' },
+      { x: 48, y: 38, label: 'CDM' },
+      { x: 48, y: 65, label: 'CAM' },
+      { x: 72, y: 25, label: 'LW' },
+      { x: 80, y: 65, label: 'ST' },
+    ],
+  },
+  {
+    id: '4-3-3',
+    label: '4-3-3 Tiki-Taka',
+    style: 'High possession triangles and inverted wingers',
+    nodes: [
+      { x: 10, y: 50, label: 'GK' },
+      { x: 27, y: 50, label: 'CB' },
+      { x: 46, y: 26, label: 'CM' },
+      { x: 46, y: 50, label: 'CDM' },
+      { x: 46, y: 74, label: 'CM' },
+      { x: 75, y: 24, label: 'RW' },
+      { x: 78, y: 64, label: 'ST' },
+    ],
+  },
+  {
+    id: '4-4-2',
+    label: '4-4-2 Classic',
+    style: 'Balanced two-bank defense and dual strikers',
+    nodes: [
+      { x: 10, y: 50, label: 'GK' },
+      { x: 28, y: 32, label: 'CB' },
+      { x: 28, y: 68, label: 'CB' },
+      { x: 52, y: 22, label: 'LM' },
+      { x: 52, y: 78, label: 'RM' },
+      { x: 77, y: 36, label: 'ST' },
+      { x: 77, y: 64, label: 'ST' },
+    ],
+  },
+];
+
+export const TeamSelection: React.FC<TeamSelectionProps> = ({
+  selection,
+  onUpdateSelection,
+  onStartMatch,
+  onBack,
+}) => {
+  const userClub = CLUBS[selection.userClub];
+  const squad = PLAYERS.filter((p) => p.clubId === selection.userClub);
+  const activeFormation = FORMATIONS.find((f) => f.id === selection.formation) ?? FORMATIONS[0];
+
+  const handleSelectClub = (clubId: ClubId) => {
+    soundFx.playConfirm();
+    const clubDefaultFormation = CLUBS[clubId].defaultFormation;
+    const clubStar = clubId === 'real_madrid' ? 'ronaldo' : 'messi';
+    onUpdateSelection({
+      userClub: clubId,
+      featuredSuperstar: clubStar,
+      captainId: clubStar,
+      formation: clubDefaultFormation,
+    });
+  };
+
+  const handleKitToggle = (kit: KitVariant) => {
+    soundFx.playClick();
+    onUpdateSelection({ homeKit: kit });
+  };
+
+  return (
+    <main className="relative z-10 flex-1 w-full px-4 sm:px-page-margin py-gutter-lg grid grid-cols-12 gap-gutter-lg lg:gap-gutter-xl items-stretch">
+      {/* Left: Club Choice & Kit */}
+      <section className="col-span-12 lg:col-span-5 flex flex-col justify-between gap-gutter-md">
+        <div className="rounded-lg bg-dark-surface-container/95 border border-dark-outline-variant p-gutter-lg flex flex-col gap-gutter-md">
+          <div className="flex items-center justify-between">
+            <span className="font-label text-label-sm text-electric-blue uppercase tracking-widest">
+              Club Selection • 2011–12
+            </span>
+            <span className="font-mono text-mono-sm text-metallic-silver">EL CLÁSICO</span>
+          </div>
+
+          <h2 className="font-headline text-headline-lg text-dark-on-surface uppercase tracking-tight">
+            Choose Your Club
+          </h2>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md">
+            {(['real_madrid', 'fc_barcelona'] as ClubId[]).map((clubId) => {
+              const club = CLUBS[clubId];
+              const isSelected = selection.userClub === clubId;
+              return (
+                <button
+                  key={clubId}
+                  type="button"
+                  onClick={() => handleSelectClub(clubId)}
+                  className={`text-left rounded-md p-gutter-md transition-all duration-120 ease-out flex flex-col justify-between gap-gutter-md cursor-pointer ${
+                    isSelected
+                      ? 'bg-dark-surface-container-high border-2 border-electric-blue'
+                      : 'bg-dark-surface-container-low border border-dark-outline-variant hover:border-electric-blue'
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <div
+                      className="w-10 h-10 rounded-sm border border-dark-outline-variant flex items-center justify-center font-display text-sm font-extrabold"
+                      style={{
+                        backgroundColor: club.colors.homePrimary,
+                        color: club.colors.homeText,
+                      }}
+                    >
+                      {club.shortCode}
+                    </div>
+                    {isSelected && (
+                      <span className="px-2 py-0.5 rounded-sm bg-electric-blue text-dark-on-primary-container font-label text-label-sm uppercase">
+                        Active
+                      </span>
+                    )}
+                  </div>
+                  <div>
+                    <h3 className="font-title text-title-md text-dark-on-surface uppercase">{club.name}</h3>
+                    <p className="font-body text-body-md text-dark-on-surface-variant">{club.manager}</p>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1 pt-2 border-t border-dark-outline-variant/60 text-center">
+                    <div>
+                      <div className="text-[11px] font-label text-dark-on-surface-variant">ATT</div>
+                      <div className="font-mono text-title-md text-dark-on-surface tabular-nums">{club.ratings.att}</div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] font-label text-dark-on-surface-variant">MID</div>
+                      <div className="font-mono text-title-md text-dark-on-surface tabular-nums">{club.ratings.mid}</div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] font-label text-dark-on-surface-variant">DEF</div>
+                      <div className="font-mono text-title-md text-dark-on-surface tabular-nums">{club.ratings.def}</div>
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Kit & Formation Controls */}
+        <div className="rounded-lg bg-dark-surface-container/95 border border-dark-outline-variant p-gutter-lg flex flex-col gap-gutter-md flex-1 justify-between">
+          <div className="flex flex-col gap-gutter-md">
+            <div className="flex items-center justify-between">
+              <span className="font-label text-label-sm text-metallic-silver uppercase tracking-widest">
+                Kit &amp; Tactical Setup
+              </span>
+              <span className="font-mono text-mono-sm text-electric-blue uppercase">{userClub.eraLabel}</span>
+            </div>
+
+            <div className="flex items-center gap-gutter-sm">
+              {(['home', 'away'] as KitVariant[]).map((kit) => {
+                const active = selection.homeKit === kit;
+                const bg = kit === 'home' ? userClub.colors.homePrimary : userClub.colors.awayPrimary;
+                const fg = kit === 'home' ? userClub.colors.homeText : userClub.colors.awayText;
+                return (
+                  <button
+                    key={kit}
+                    type="button"
+                    onClick={() => handleKitToggle(kit)}
+                    className={`flex-1 px-gutter-md py-gutter-sm rounded border flex items-center justify-center gap-gutter-sm font-label text-label-sm uppercase cursor-pointer transition-colors ${
+                      active
+                        ? 'border-electric-blue bg-dark-surface-container-high text-dark-on-surface'
+                        : 'border-dark-outline-variant bg-dark-surface-container-low text-dark-on-surface-variant hover:border-electric-blue'
+                    }`}
+                  >
+                    <span
+                      className="w-4 h-4 rounded-sm border border-white/30 inline-block"
+                      style={{ backgroundColor: bg, color: fg }}
+                    />
+                    <span>{kit === 'home' ? 'Home Kit' : 'Away Kit'}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="grid grid-cols-3 gap-gutter-sm">
+              {FORMATIONS.map((fmt) => {
+                const active = selection.formation === fmt.id;
+                return (
+                  <button
+                    key={fmt.id}
+                    type="button"
+                    onClick={() => {
+                      soundFx.playClick();
+                      onUpdateSelection({ formation: fmt.id });
+                    }}
+                    className={`px-gutter-sm py-gutter-sm rounded border font-mono text-mono-sm uppercase cursor-pointer transition-colors ${
+                      active
+                        ? 'bg-electric-blue border-electric-blue text-dark-on-primary-container'
+                        : 'bg-dark-surface-container-low border-dark-outline-variant text-dark-on-surface hover:border-electric-blue'
+                    }`}
+                  >
+                    {fmt.id}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="font-body text-body-md text-dark-on-surface-variant">{activeFormation.style}</p>
+          </div>
+
+          <div className="flex items-center gap-gutter-sm pt-2">
+            <button
+              type="button"
+              onClick={() => {
+                soundFx.playClick();
+                onBack();
+              }}
+              className="px-gutter-lg py-gutter-md rounded bg-dark-surface-container-high border border-dark-outline-variant text-dark-on-surface font-label text-label-lg uppercase hover:border-electric-blue transition-colors cursor-pointer"
+            >
+              Back
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                soundFx.playConfirm();
+                onStartMatch();
+              }}
+              className="flex-1 inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-md rounded bg-electric-blue text-dark-on-primary-container font-headline text-title-md uppercase hover:brightness-110 transition-all cursor-pointer"
+            >
+              <span className="material-symbols-outlined" aria-hidden="true">sports_soccer</span>
+              <span>Kick Off with {userClub.shortCode}</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* Right: Live Tactical Pitch & 7v7 Matchday Squad */}
+      <section className="col-span-12 lg:col-span-7 rounded-lg bg-dark-surface-container/95 border border-dark-outline-variant p-gutter-lg flex flex-col justify-between gap-gutter-md">
+        <div className="flex items-center justify-between flex-wrap gap-2">
+          <div>
+            <span className="font-label text-label-sm text-electric-blue uppercase tracking-widest">
+              Tactical Shape • {activeFormation.label}
+            </span>
+            <h3 className="font-headline text-headline-md text-dark-on-surface uppercase">
+              {userClub.name} Matchday Lineup
+            </h3>
+          </div>
+          <span className="font-mono text-mono-sm text-metallic-silver">7V7 BROADCAST ENGINE</span>
+        </div>
+
+        {/* Tactical Pitch Visual */}
+        <div className="relative w-full h-56 sm:h-64 rounded-md overflow-hidden border border-dark-outline-variant bg-[#115836]">
+          <svg viewBox="0 0 100 60" className="w-full h-full" preserveAspectRatio="none" aria-hidden="true">
+            <rect x="0" y="0" width="100" height="60" fill="#125C38" />
+            {[0, 20, 40, 60, 80].map((x) => (
+              <rect key={x} x={x} y="0" width="10" height="60" fill="#166B41" opacity="0.55" />
+            ))}
+            <rect x="3" y="3" width="94" height="54" fill="none" stroke="rgba(255,255,255,0.4)" strokeWidth="0.6" />
+            <line x1="50" y1="3" x2="50" y2="57" stroke="rgba(255,255,255,0.4)" strokeWidth="0.6" />
+            <circle cx="50" cy="30" r="8" fill="none" stroke="rgba(255,255,255,0.4)" strokeWidth="0.6" />
+            <rect x="3" y="15" width="14" height="30" fill="none" stroke="rgba(255,255,255,0.4)" strokeWidth="0.6" />
+            <rect x="83" y="15" width="14" height="30" fill="none" stroke="rgba(255,255,255,0.4)" strokeWidth="0.6" />
+          </svg>
+
+          {activeFormation.nodes.map((node, idx) => {
+            const player = squad[idx] ?? squad[0];
+            const isGk = node.label === 'GK';
+            const kitBg = isGk
+              ? userClub.colors.gkPrimary
+              : selection.homeKit === 'home'
+              ? userClub.colors.homePrimary
+              : userClub.colors.awayPrimary;
+            const kitText = isGk
+              ? '#080E1D'
+              : selection.homeKit === 'home'
+              ? userClub.colors.homeText
+              : userClub.colors.awayText;
+            return (
+              <div
+                key={`${node.label}-${idx}`}
+                style={{ left: `${node.x}%`, top: `${node.y}%` }}
+                className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-1"
+              >
+                <div
+                  className="w-8 h-8 rounded-full border-2 border-white shadow flex items-center justify-center font-mono text-xs font-bold tabular-nums"
+                  style={{ backgroundColor: kitBg, color: kitText }}
+                >
+                  {player.number}
+                </div>
+                <span className="px-1.5 py-0.5 rounded-sm bg-dark-surface-container-lowest/90 text-[10px] font-label text-dark-on-surface whitespace-nowrap">
+                  {player.shortName}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Squad Roster List */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm">
+          {squad.map((player) => (
+            <div
+              key={player.id}
+              className="rounded-sm bg-dark-surface-container-low border border-dark-outline-variant/80 px-gutter-md py-gutter-sm flex items-center justify-between gap-2"
+            >
+              <div className="flex items-center gap-gutter-sm min-w-0">
+                <span className="font-mono text-mono-sm text-electric-blue tabular-nums w-6">#{player.number}</span>
+                <div className="min-w-0">
+                  <div className="font-title text-sm text-dark-on-surface truncate">{player.name}</div>
+                  <div className="font-label text-[11px] text-dark-on-surface-variant uppercase">
+                    {player.position} • {player.nationality}
+                  </div>
+                </div>
+              </div>
+              <span className="font-mono text-title-md text-dark-on-surface tabular-nums shrink-0">{player.ovr}</span>
+            </div>
+          ))}
+        </div>
+      </section>
+    </main>
+  );
+};

@@ -1,0 +1,252 @@
+import React from 'react';
+import { DEFAULT_SETTINGS } from '../data/gameData';
+import { DifficultyLevel, GameSettings } from '../types/game';
+import { soundFx } from '../utils/soundFx';
+
+interface SettingsScreenProps {
+  settings: GameSettings;
+  onUpdateSettings: (patch: Partial<GameSettings>) => void;
+  onResetDefaults: () => void;
+  onBack: () => void;
+}
+
+export const SettingsScreen: React.FC<SettingsScreenProps> = ({
+  settings,
+  onUpdateSettings,
+  onResetDefaults,
+  onBack,
+}) => {
+
+  const difficulties: { id: DifficultyLevel; label: string }[] = [
+    { id: 'semi_pro', label: 'Semi-Pro' },
+    { id: 'world_class', label: 'World Class' },
+    { id: 'legendary', label: 'Legendary' },
+  ];
+
+  const durations: (60 | 90 | 150)[] = [60, 90, 150];
+
+  return (
+    <main className="relative z-10 flex-1 w-full px-4 sm:px-page-margin py-gutter-lg grid grid-cols-12 gap-gutter-lg lg:gap-gutter-xl items-stretch">
+      {/* Left: Switching & Controls */}
+      <section className="col-span-12 lg:col-span-6 rounded-lg bg-dark-surface-container/95 border border-dark-outline-variant p-gutter-lg flex flex-col justify-between gap-gutter-md">
+        <div className="flex flex-col gap-gutter-md">
+          <div>
+            <span className="font-label text-label-sm text-electric-blue uppercase tracking-widest">
+              Control Assist &amp; Input
+            </span>
+            <h2 className="font-headline text-headline-lg text-dark-on-surface uppercase tracking-tight">
+              Match Settings
+            </h2>
+          </div>
+
+          {/* Player Switching */}
+          <div className="flex flex-col gap-gutter-sm">
+            <label className="font-label text-label-sm text-metallic-silver uppercase tracking-wider">
+              Player Switching Mode
+            </label>
+            <div className="rounded-md p-gutter-md bg-dark-surface-container-high border-2 border-electric-blue">
+              <div className="flex items-center justify-between">
+                <span className="font-title text-title-md text-dark-on-surface uppercase">
+                  Manual Only (Strict)
+                </span>
+                <span className="font-label text-label-sm text-electric-blue uppercase">Active</span>
+              </div>
+              <p className="font-body text-body-md text-dark-on-surface-variant">
+                Full player control. Your selected footballer never changes automatically—switch exclusively with the PLAYER SWITCH button or Q key.
+              </p>
+            </div>
+          </div>
+
+          {/* Two-Thumb Touch Overlay */}
+          <div className="flex flex-col gap-gutter-sm">
+            <label className="font-label text-label-sm text-metallic-silver uppercase tracking-wider">
+              On-Screen Two-Thumb Touch Pad
+            </label>
+            <div className="grid grid-cols-3 gap-gutter-sm">
+              {([
+                { id: 'auto', label: 'Auto (Touch)' },
+                { id: 'always_on', label: 'Always On' },
+                { id: 'off', label: 'Hidden' },
+              ] as const).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    soundFx.playClick();
+                    onUpdateSettings({ touchControlsMode: opt.id });
+                  }}
+                  className={`px-gutter-sm py-gutter-sm rounded border font-label text-label-sm uppercase cursor-pointer transition-colors ${
+                    settings.touchControlsMode === opt.id
+                      ? 'bg-electric-blue border-electric-blue text-dark-on-primary-container'
+                      : 'bg-dark-surface-container-low border-dark-outline-variant text-dark-on-surface hover:border-electric-blue'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* Keyboard Quick Reference */}
+        <div className="rounded-md bg-dark-surface-container-low border border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-xs">
+          <span className="font-label text-label-sm text-electric-blue uppercase">Keyboard Bindings</span>
+          <p className="font-body text-body-md text-dark-on-surface-variant">
+            Move: <span className="font-mono text-dark-on-surface">WASD / Arrows</span> · Pass:{' '}
+            <span className="font-mono text-dark-on-surface">Space / J</span> · Shoot / Tackle:{' '}
+            <span className="font-mono text-dark-on-surface">K / Enter</span> · Sprint:{' '}
+            <span className="font-mono text-dark-on-surface">Shift</span> · Skill:{' '}
+            <span className="font-mono text-dark-on-surface">E</span> · Player Switch:{' '}
+            <span className="font-mono text-dark-on-surface">Q</span> · TV Camera:{' '}
+            <span className="font-mono text-dark-on-surface">C</span>
+          </p>
+        </div>
+      </section>
+
+      {/* Right: Match Rules, VAR, Replays */}
+      <section className="col-span-12 lg:col-span-6 rounded-lg bg-dark-surface-container/95 border border-dark-outline-variant p-gutter-lg flex flex-col justify-between gap-gutter-md">
+        <div className="flex flex-col gap-gutter-md">
+          <div>
+            <span className="font-label text-label-sm text-metallic-silver uppercase tracking-widest">
+              Broadcast &amp; Officiating
+            </span>
+            <h3 className="font-headline text-headline-md text-dark-on-surface uppercase">
+              Rules &amp; Broadcast
+            </h3>
+          </div>
+
+          {/* Difficulty */}
+          <div className="flex flex-col gap-gutter-sm">
+            <label className="font-label text-label-sm text-metallic-silver uppercase tracking-wider">
+              AI Difficulty
+            </label>
+            <div className="grid grid-cols-3 gap-gutter-sm">
+              {difficulties.map((d) => (
+                <button
+                  key={d.id}
+                  type="button"
+                  onClick={() => {
+                    soundFx.playClick();
+                    onUpdateSettings({ difficulty: d.id });
+                  }}
+                  className={`px-gutter-sm py-gutter-sm rounded border font-label text-label-sm uppercase cursor-pointer transition-colors ${
+                    settings.difficulty === d.id
+                      ? 'bg-electric-blue border-electric-blue text-dark-on-primary-container'
+                      : 'bg-dark-surface-container-low border-dark-outline-variant text-dark-on-surface hover:border-electric-blue'
+                  }`}
+                >
+                  {d.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Half Duration */}
+          <div className="flex flex-col gap-gutter-sm">
+            <label className="font-label text-label-sm text-metallic-silver uppercase tracking-wider">
+              Half Length (Real-Time)
+            </label>
+            <div className="grid grid-cols-3 gap-gutter-sm">
+              {durations.map((sec) => (
+                <button
+                  key={sec}
+                  type="button"
+                  onClick={() => {
+                    soundFx.playClick();
+                    onUpdateSettings({ halfDurationSeconds: sec });
+                  }}
+                  className={`px-gutter-sm py-gutter-sm rounded border font-mono text-mono-sm uppercase cursor-pointer transition-colors ${
+                    settings.halfDurationSeconds === sec
+                      ? 'bg-electric-blue border-electric-blue text-dark-on-primary-container'
+                      : 'bg-dark-surface-container-low border-dark-outline-variant text-dark-on-surface hover:border-electric-blue'
+                  }`}
+                >
+                  {sec === 60 ? '1 Min' : sec === 90 ? '1.5 Min' : '2.5 Min'}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Toggle Switches */}
+          <div className="flex flex-col gap-gutter-sm">
+            {[
+              {
+                key: 'varEnabled' as const,
+                title: 'VAR Review & Offside Enforcement',
+                desc: 'Freeze-frame offside line check on tight forward passes and goals.',
+                icon: 'gavel',
+              },
+              {
+                key: 'slowMoReplayEnabled' as const,
+                title: 'Auto Slow-Mo Goal Replay',
+                desc: '0.35x broadcast replay & signature celebration after confirmed goals.',
+                icon: 'videocam',
+              },
+              {
+                key: 'soundEnabled' as const,
+                title: 'Match Audio & Whistle FX',
+                desc: 'Synthesized crowd horn, kicks, referee whistle, and VAR alerts.',
+                icon: 'volume_up',
+              },
+            ].map((item) => {
+              const active = settings[item.key];
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => {
+                    onUpdateSettings({ [item.key]: !active });
+                    soundFx.playClick();
+                  }}
+                  className="rounded-md bg-dark-surface-container-low border border-dark-outline-variant p-gutter-md flex items-center justify-between gap-gutter-md hover:border-electric-blue cursor-pointer text-left"
+                >
+                  <div className="flex items-center gap-gutter-md">
+                    <span className="material-symbols-outlined text-title-lg text-electric-blue" aria-hidden="true">
+                      {item.icon}
+                    </span>
+                    <div>
+                      <div className="font-title text-title-md text-dark-on-surface">{item.title}</div>
+                      <div className="font-body text-body-md text-dark-on-surface-variant">{item.desc}</div>
+                    </div>
+                  </div>
+                  <span
+                    className={`px-3 py-1 rounded-sm font-label text-label-sm uppercase shrink-0 ${
+                      active
+                        ? 'bg-pitch-green text-dark-on-primary-container'
+                        : 'bg-dark-surface-container-highest text-dark-on-surface-variant'
+                    }`}
+                  >
+                    {active ? 'Active' : 'Off'}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-gutter-sm pt-2">
+          <button
+            type="button"
+            onClick={() => {
+              soundFx.playClick();
+              onResetDefaults();
+            }}
+            className="px-gutter-md py-gutter-md rounded bg-dark-surface-container-high border border-dark-outline-variant text-metallic-silver font-label text-label-sm uppercase hover:border-electric-blue cursor-pointer"
+          >
+            Reset Defaults ({DEFAULT_SETTINGS.halfDurationSeconds}s)
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              soundFx.playConfirm();
+              onBack();
+            }}
+            className="flex-1 px-gutter-lg py-gutter-md rounded bg-electric-blue text-dark-on-primary-container font-headline text-title-md uppercase hover:brightness-110 cursor-pointer"
+          >
+            Save &amp; Return
+          </button>
+        </div>
+      </section>
+    </main>
+  );
+};

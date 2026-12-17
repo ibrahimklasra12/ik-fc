@@ -1,0 +1,469 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>IK FC 2026 — Main Menu</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="4b4e767739d1195e===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'electric-blue': '#00A3FF',
+        'metallic-silver': '#B9C8DE',
+        'pitch-green': '#10B981',
+        'card-yellow': '#FACC15',
+        'card-red': '#EF4444',
+        'light-primary': '#00629D',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#00A3FF',
+        'light-on-primary-container': '#00375A',
+        'light-secondary': '#516072',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#D2E1F7',
+        'light-on-secondary-container': '#556477',
+        'light-tertiary': '#904D00',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#EB8104',
+        'light-on-tertiary-container': '#522900',
+        'light-error': '#BA1A1A',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFDAD6',
+        'light-on-error-container': '#93000A',
+        'light-background': '#FAF8FF',
+        'light-on-background': '#151B2B',
+        'light-surface': '#FAF8FF',
+        'light-surface-dim': '#D4D9EF',
+        'light-surface-bright': '#FAF8FF',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#F2F3FF',
+        'light-surface-container': '#EAEDFF',
+        'light-surface-container-high': '#E2E7FD',
+        'light-surface-container-highest': '#DDE2F8',
+        'light-on-surface': '#151B2B',
+        'light-surface-variant': '#DAE3F0',
+        'light-on-surface-variant': '#3F4852',
+        'light-outline': '#6F7883',
+        'light-outline-variant': '#BEC7D4',
+        'light-inverse-surface': '#2A3040',
+        'light-inverse-on-surface': '#EEF0FF',
+        'light-inverse-primary': '#98CBFF',
+        'dark-primary': '#98CBFF',
+        'dark-on-primary': '#003354',
+        'dark-primary-container': '#00A3FF',
+        'dark-on-primary-container': '#00375A',
+        'dark-secondary': '#B9C8DE',
+        'dark-on-secondary': '#233143',
+        'dark-secondary-container': '#39485A',
+        'dark-on-secondary-container': '#A7B6CC',
+        'dark-tertiary': '#FFB77D',
+        'dark-on-tertiary': '#4D2600',
+        'dark-tertiary-container': '#EB8104',
+        'dark-on-tertiary-container': '#522900',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-background': '#0D1322',
+        'dark-on-background': '#DDE2F8',
+        'dark-surface': '#0D1322',
+        'dark-surface-dim': '#0D1322',
+        'dark-surface-bright': '#33394A',
+        'dark-surface-container-lowest': '#080E1D',
+        'dark-surface-container-low': '#151B2B',
+        'dark-surface-container': '#191F2F',
+        'dark-surface-container-high': '#242A3A',
+        'dark-surface-container-highest': '#2F3445',
+        'dark-on-surface': '#DDE2F8',
+        'dark-surface-variant': '#3F4852',
+        'dark-on-surface-variant': '#BEC7D4',
+        'dark-outline': '#88919D',
+        'dark-outline-variant': '#3F4852',
+        'dark-inverse-surface': '#DDE2F8',
+        'dark-inverse-on-surface': '#2A3040',
+        'dark-inverse-primary': '#00629D',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '8px',
+        'md': '10px',
+        'lg': '14px',
+        'xl': '20px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '40px',
+        'page-margin': '32px',
+      },
+      fontFamily: {
+        'display': ['"Archivo"', 'sans-serif'],
+        'headline': ['"Archivo"', 'sans-serif'],
+        'title': ['"Commissioner"', 'sans-serif'],
+        'body': ['"Commissioner"', 'sans-serif'],
+        'label': ['"Commissioner"', 'sans-serif'],
+        'mono': ['"Spline Sans Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['48px', { lineHeight: '52px', letterSpacing: '-1px', fontWeight: '800' }],
+        'display-lg-mobile': ['32px', { lineHeight: '36px', letterSpacing: '-0.5px', fontWeight: '800' }],
+        'headline-lg': ['36px', { lineHeight: '42px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-lg-mobile': ['24px', { lineHeight: '28px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-md': ['24px', { lineHeight: '28px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'title-lg': ['20px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '700' }],
+        'title-md': ['16px', { lineHeight: '22px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '18px', letterSpacing: '0.5px', fontWeight: '700' }],
+        'label-sm': ['12px', { lineHeight: '14px', letterSpacing: '0.6px', fontWeight: '600' }],
+        'mono-stat': ['22px', { lineHeight: '24px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '600' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '240ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:ital,wght@0,700;0,800;1,800&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Commissioner:wght@400;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Spline+Sans+Mono:wght@600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-dark-surface text-dark-on-surface antialiased selection:bg-electric-blue selection:text-dark-on-primary-container">
+
+  <!-- Root Landscape Container (1920x1080 target, min-h-screen) -->
+  <div class="relative min-h-screen w-full overflow-hidden bg-dark-surface flex flex-col justify-between">
+
+    <!-- Full-Bleed Cinematic Stadium Background + Directional Scrims -->
+    <div class="absolute inset-0 z-0 pointer-events-none">
+      <img src="https://lh3.googleusercontent.com/aida/ALJJyrBM42OqzKhINiaUAytzGNyEwFjCnaLE6KAKRe8eJe95OtxRLTlY-etx0F7Q5aAS--UeAZ0IRJ_as6QeJWg3LKSPvEsY_IlsattQPEo3-hLbG9BBkjOK8cTbwZPUiJH_v7FHk49BzKw3QsKH9nQutVIRz7YmlB-rPMA89HT3_0pa-Mkkwfo_93Q8EA3DjEzxq1jk0ufti2EYLrgvicvWWbN1hXLe09NFPCszq6iA2aTyuQAPm-PTW9tzfBg" alt="International football stadium at night under floodlights" class="w-full h-full object-cover object-center opacity-55" data-stitch-original-src="32d947ef7e67de20===../../images/stadium_night_bg.jpg">
+      <div class="absolute inset-0 bg-gradient-to-r from-dark-surface-container-lowest via-dark-surface/85 to-dark-surface/40"></div>
+      <div class="absolute inset-0 bg-gradient-to-t from-dark-surface-container-lowest via-transparent to-dark-surface-container-lowest/90"></div>
+    </div>
+
+    <!-- TOP BROADCAST HEADER -->
+    <header class="relative z-10 w-full px-page-margin pt-gutter-lg pb-gutter-md flex items-center justify-between gap-gutter-lg border-b border-dark-outline-variant/60 bg-dark-surface-container-lowest/80">
+      <!-- Brand Crest & Franchise Title -->
+      <div class="flex items-center gap-gutter-md">
+        <!-- Geometric Metallic & Electric Blue Crest -->
+        <div class="w-12 h-12 rounded-md bg-dark-surface-container-high border border-electric-blue/60 flex items-center justify-center shrink-0">
+          <svg viewBox="0 0 40 40" class="w-8 h-8" aria-hidden="true">
+            <polygon points="20,2 36,10 32,30 20,38 8,30 4,10" fill="#080E1D" stroke="#B9C8DE" stroke-width="2"></polygon>
+            <polygon points="20,6 31,12 28,27 20,33 12,27 9,12" fill="none" stroke="#00A3FF" stroke-width="1.5"></polygon>
+            <path d="M15 14 L15 26 M20 14 L20 26 M20 20 L26 14 M20 20 L26 26" stroke="#DDE2F8" stroke-width="2.4" stroke-linecap="square" fill="none"></path>
+          </svg>
+        </div>
+
+        <div class="flex flex-col">
+          <div class="flex items-center gap-gutter-sm">
+            <h1 data-component-id="typography-display" data-component-type="typography" data-component-variant="display" data-design-text-token="headline-lg" class="font-display text-headline-lg text-dark-on-surface uppercase italic tracking-tight">IK FC 2026</h1>
+            <!-- COMPONENT: badge-status -->
+            <span data-component-id="badge-status" data-component-type="badge" data-component-variant="status" role="status" class="inline-flex items-center shrink-0 px-gutter-sm py-gutter-xs rounded-sm bg-dark-surface-container-highest border border-dark-outline-variant text-metallic-silver font-label uppercase tracking-wider whitespace-nowrap">
+              <span data-design-text-token="label-sm" class="text-label-sm">2011–12 CLASSIC ERA</span>
+            </span>
+          </div>
+          <p data-design-text-token="label-sm" class="font-label text-label-sm text-dark-on-surface-variant uppercase tracking-widest">
+            Android Landscape Edition • 1920×1080
+          </p>
+        </div>
+      </div>
+
+      <!-- Center Matchup & Control Mode Telemetry -->
+      <div class="hidden md:flex items-center gap-gutter-md bg-dark-surface-container border border-dark-outline-variant rounded-md px-gutter-md py-gutter-sm">
+        <div class="flex items-center gap-gutter-sm">
+          <span data-component-id="badge-dot" data-component-type="badge" data-component-variant="dot" role="status" aria-label="Live" class="inline-block w-2.5 h-2.5 rounded-full bg-electric-blue"></span>
+          <span data-design-text-token="label-lg" class="font-label text-label-lg text-dark-on-surface uppercase">Real Madrid</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-electric-blue uppercase">vs</span>
+          <span data-design-text-token="label-lg" class="font-label text-label-lg text-dark-on-surface uppercase">FC Barcelona</span>
+        </div>
+        <span class="h-4 w-px bg-dark-outline-variant" aria-hidden="true"></span>
+        <div class="flex items-center gap-gutter-xs text-metallic-silver">
+          <span class="material-symbols-outlined text-title-md text-electric-blue" aria-hidden="true">swap_horiz</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm uppercase">Switch: Manual + Auto</span>
+        </div>
+      </div>
+
+      <!-- Right Utility Actions -->
+      <div class="flex items-center gap-gutter-sm">
+        <div class="flex items-center gap-gutter-xs px-gutter-md py-gutter-sm rounded bg-dark-surface-container border border-dark-outline-variant text-metallic-silver">
+          <span class="material-symbols-outlined text-title-md text-pitch-green" aria-hidden="true">sports_esports</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm uppercase">Two-Thumb Ready</span>
+        </div>
+
+        <!-- COMPONENT: button-icon -->
+        <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Audio Settings" class="inline-flex items-center justify-center w-11 h-11 rounded bg-dark-surface-container-high border border-dark-outline-variant text-metallic-silver transition-colors duration-state-change ease-state-change hover:text-electric-blue hover:border-electric-blue active:scale-95">
+          <span class="material-symbols-outlined text-title-lg" aria-hidden="true">volume_up</span>
+        </button>
+
+        <!-- COMPONENT: button-icon -->
+        <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Open Settings" class="inline-flex items-center justify-center w-11 h-11 rounded bg-dark-surface-container-high border border-dark-outline-variant text-metallic-silver transition-colors duration-state-change ease-state-change hover:text-electric-blue hover:border-electric-blue active:scale-95">
+          <span class="material-symbols-outlined text-title-lg" aria-hidden="true">settings</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- MAIN LANDSCAPE STAGE -->
+    <main class="relative z-10 flex-1 w-full px-page-margin py-gutter-lg grid grid-cols-12 gap-gutter-xl items-stretch">
+
+      <!-- LEFT COMMAND RAIL (Cols 1-5) -->
+      <section class="col-span-12 lg:col-span-5 flex flex-col justify-between gap-gutter-md" aria-label="Main Menu Navigation">
+
+        <!-- Hero Play Match Card -->
+        <div class="rounded-lg bg-dark-surface-container/95 border border-electric-blue/70 p-gutter-lg flex flex-col gap-gutter-md">
+          <div class="flex items-center justify-between gap-gutter-sm">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-electric-blue uppercase tracking-widest">
+              Featured Matchday
+            </span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-metallic-silver tabular-nums">
+              EL CLÁSICO • 11–12
+            </span>
+          </div>
+
+          <div class="flex flex-col gap-gutter-xs">
+            <h2 data-design-text-token="headline-lg" class="font-headline text-headline-lg text-dark-on-surface uppercase tracking-tight">
+              Kick Off Match
+            </h2>
+            <p data-design-text-token="body-md" class="font-body text-body-md text-dark-on-surface-variant text-pretty">
+              Take control of Real Madrid or FC Barcelona with full manual &amp; auto player switching, VAR reviews, and signature goal celebrations.
+            </p>
+          </div>
+
+          <!-- COMPONENT: button-with-icon -->
+          <button data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" class="w-full inline-flex items-center justify-between px-gutter-lg py-gutter-md rounded bg-electric-blue text-dark-on-primary-container font-label uppercase tracking-wider transition-transform duration-state-change ease-state-change hover:brightness-110 active:scale-95">
+            <span class="flex items-center gap-gutter-sm">
+              <span class="material-symbols-outlined text-headline-md" aria-hidden="true">sports_soccer</span>
+              <span data-design-text-token="title-lg" class="font-headline text-title-lg uppercase">Play Match</span>
+            </span>
+            <span class="material-symbols-outlined text-title-lg" aria-hidden="true">arrow_forward</span>
+          </button>
+        </div>
+
+        <!-- 2x2 Menu Mode Grid -->
+        <div class="grid grid-cols-2 gap-gutter-md flex-1">
+          <!-- COMPONENT: card-interactive -->
+          <a href="#team-selection" data-component-id="card-interactive" data-component-type="card" data-component-variant="interactive" class="h-full rounded-md bg-dark-surface-container-low/95 border border-dark-outline-variant p-gutter-md flex flex-col justify-between gap-gutter-sm transition-colors duration-state-change ease-state-change hover:border-electric-blue hover:bg-dark-surface-container-high">
+            <header class="flex items-center justify-between gap-gutter-sm">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-electric-blue uppercase">2 Clubs</span>
+              <span class="material-symbols-outlined text-title-lg text-electric-blue" aria-hidden="true">shield</span>
+            </header>
+            <div>
+              <h3 data-design-text-token="title-md" class="font-title text-title-md text-dark-on-surface uppercase">Team Selection</h3>
+              <p data-design-text-token="body-md" class="font-body text-body-md text-dark-on-surface-variant">Real Madrid &amp; FC Barcelona</p>
+            </div>
+          </a>
+
+          <!-- COMPONENT: card-interactive-2 -->
+          <div role="button" tabindex="0" data-component-id="card-interactive-2" data-component-type="card" data-component-variant="interactive" class="h-full rounded-md bg-dark-surface-container-low/95 border border-dark-outline-variant p-gutter-md flex flex-col justify-between gap-gutter-sm transition-colors duration-state-change ease-state-change hover:border-electric-blue hover:bg-dark-surface-container-high cursor-pointer">
+            <header class="flex items-center justify-between gap-gutter-sm">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-metallic-silver uppercase">Superstars</span>
+              <span class="material-symbols-outlined text-title-lg text-metallic-silver" aria-hidden="true">person_celebrate</span>
+            </header>
+            <div>
+              <h3 data-design-text-token="title-md" class="font-title text-title-md text-dark-on-surface uppercase">Player Selection</h3>
+              <p data-design-text-token="body-md" class="font-body text-body-md text-dark-on-surface-variant">Ronaldo &amp; Messi 2011–12</p>
+            </div>
+          </div>
+
+          <!-- COMPONENT: card-interactive-2 -->
+          <div role="button" tabindex="0" data-component-id="card-interactive-2" data-component-type="card" data-component-variant="interactive" class="h-full rounded-md bg-dark-surface-container-low/95 border border-dark-outline-variant p-gutter-md flex flex-col justify-between gap-gutter-sm transition-colors duration-state-change ease-state-change hover:border-electric-blue hover:bg-dark-surface-container-high cursor-pointer">
+            <header class="flex items-center justify-between gap-gutter-sm">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-metallic-silver uppercase">Atmosphere</span>
+              <span class="material-symbols-outlined text-title-lg text-metallic-silver" aria-hidden="true">stadium</span>
+            </header>
+            <div>
+              <h3 data-design-text-token="title-md" class="font-title text-title-md text-dark-on-surface uppercase">Stadium Selection</h3>
+              <p data-design-text-token="body-md" class="font-body text-body-md text-dark-on-surface-variant">Night Floodlights &amp; Pitch</p>
+            </div>
+          </div>
+
+          <!-- COMPONENT: card-interactive-2 -->
+          <div role="button" tabindex="0" data-component-id="card-interactive-2" data-component-type="card" data-component-variant="interactive" class="h-full rounded-md bg-dark-surface-container-low/95 border border-dark-outline-variant p-gutter-md flex flex-col justify-between gap-gutter-sm transition-colors duration-state-change ease-state-change hover:border-electric-blue hover:bg-dark-surface-container-high cursor-pointer">
+            <header class="flex items-center justify-between gap-gutter-sm">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-metallic-silver uppercase">Controls &amp; VAR</span>
+              <span class="material-symbols-outlined text-title-lg text-metallic-silver" aria-hidden="true">tune</span>
+            </header>
+            <div>
+              <h3 data-design-text-token="title-md" class="font-title text-title-md text-dark-on-surface uppercase">Settings</h3>
+              <p data-design-text-token="body-md" class="font-body text-body-md text-dark-on-surface-variant">Switch Assist &amp; Match Rules</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- RIGHT SUPERSTAR DUEL STAGE (Cols 6-12) -->
+      <section class="col-span-12 lg:col-span-7 grid grid-cols-2 gap-gutter-lg items-stretch" aria-label="Featured Superstars">
+
+        <!-- CRISTIANO RONALDO — REAL MADRID 2011-12 -->
+        <article id="card-ronaldo" data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" onclick="selectSuperstar(&#39;ronaldo&#39;)" class="relative h-full min-h-[420px] rounded-lg overflow-hidden bg-dark-surface-container border-2 border-electric-blue cursor-pointer flex flex-col justify-between transition-transform duration-state-change ease-state-change hover:scale-[1.01]">
+          <img src="https://lh3.googleusercontent.com/aida/ALJJyrB5Xoslv_ZwKK4_j18zCJ0ywv__P8AiycUZeNezgzjGltOg0-i4EepDb4UJGW8MljsvQ0zMxYHQSz55QW1l9TsWwo5OUFG-9AB6JklOEfe0wvyWilmpR5wxRsoSOdhVSuJG5BecawtjA3CWqJPw463YzLieL0g8I5URjv9Ll-s7lSo8y9IaagpWLk7-BNcR5-u5-0OFdxoq60QqSvsAjc04csWl9KbO5zmalvvBdZmF_RzAf2LpysP_aJ5l2w" alt="Cristiano Ronaldo in 2011-12 Real Madrid white kit" class="absolute inset-0 w-full h-full object-cover object-top" data-stitch-original-src="15f6840c3ec1d1a8===../../images/ronaldo_2011_hero.jpg">
+          <div class="absolute inset-0 bg-gradient-to-t from-dark-surface-container-lowest via-dark-surface-container-lowest/75 to-dark-surface-container-lowest/70"></div>
+
+          <!-- Card Top Telemetry -->
+          <header class="relative z-10 p-gutter-md flex items-start justify-between gap-gutter-sm">
+            <div class="flex flex-col gap-gutter-xs">
+              <span data-component-id="badge-numeric" data-component-type="badge" data-component-variant="numeric" role="status" class="inline-flex items-center justify-center px-gutter-md py-gutter-xs rounded-sm bg-electric-blue text-dark-on-primary-container font-mono tabular-nums w-fit">
+                <span data-design-text-token="mono-stat" class="text-mono-stat">94</span>
+              </span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-metallic-silver uppercase tracking-wider">LW • Portugal</span>
+            </div>
+
+            <div class="px-gutter-sm py-gutter-xs rounded-sm bg-dark-surface-container-lowest/90 border border-dark-outline-variant">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-dark-on-surface uppercase">Real Madrid</span>
+            </div>
+          </header>
+
+          <!-- Card Bottom Identity & Stats -->
+          <div class="relative z-10 p-gutter-md flex flex-col gap-gutter-sm">
+            <div>
+              <p data-design-text-token="label-sm" class="font-label text-label-sm text-dark-primary uppercase tracking-widest">Signature: SIUUU Celebration</p>
+              <h3 data-design-text-token="headline-lg" class="font-display text-headline-lg text-dark-on-surface uppercase italic tracking-tight">
+                Cristiano Ronaldo
+              </h3>
+            </div>
+
+            <div class="grid grid-cols-3 gap-gutter-sm pt-gutter-sm border-t border-dark-outline-variant/80">
+              <div class="bg-dark-surface-container-lowest/85 rounded-sm p-gutter-sm flex flex-col items-center">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-dark-on-surface-variant uppercase">PAC</span>
+                <span data-design-text-token="mono-stat" class="font-mono text-mono-stat text-dark-on-surface tabular-nums">93</span>
+              </div>
+              <div class="bg-dark-surface-container-lowest/85 rounded-sm p-gutter-sm flex flex-col items-center">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-dark-on-surface-variant uppercase">SHO</span>
+                <span data-design-text-token="mono-stat" class="font-mono text-mono-stat text-electric-blue tabular-nums">94</span>
+              </div>
+              <div class="bg-dark-surface-container-lowest/85 rounded-sm p-gutter-sm flex flex-col items-center">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-dark-on-surface-variant uppercase">DRI</span>
+                <span data-design-text-token="mono-stat" class="font-mono text-mono-stat text-dark-on-surface tabular-nums">91</span>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <!-- LIONEL MESSI — FC BARCELONA 2011-12 -->
+        <article id="card-messi" data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" onclick="selectSuperstar(&#39;messi&#39;)" class="relative h-full min-h-[420px] rounded-lg overflow-hidden bg-dark-surface-container border border-dark-outline-variant cursor-pointer flex flex-col justify-between transition-transform duration-state-change ease-state-change hover:scale-[1.01] hover:border-electric-blue">
+          <img src="https://lh3.googleusercontent.com/aida/ALJJyrDd5u0ochYU1PUDEmx291GUzGnTaCg1U9bTkZwBaarqUcygh9BrtO_K2IN49YfUsaBUqX7ZYXRJ7B7DP3yNSwz3miBRU4n7MF2FrHbgsfZYl6tEqqGnVM47M5qIrpk2m2A01i4J_yp-oBC5BCf4YcIdiS6D-BW59GM7ASeQj28LZnDtkYjE5Pp7go26Mr3N4j4A2ND7vdo0PSm_HJBeKPU_5Ti4r8E6ZG9GLweZ6HOUk_rNNCDzoOTnF7g" alt="Lionel Messi in 2011-12 FC Barcelona striped kit" class="absolute inset-0 w-full h-full object-cover object-top" data-stitch-original-src="8d43c2864b5858b7===../../images/messi_2011_hero.jpg">
+          <div class="absolute inset-0 bg-gradient-to-t from-dark-surface-container-lowest via-dark-surface-container-lowest/45 to-dark-surface-container-lowest/70"></div>
+
+          <!-- Card Top Telemetry -->
+          <header class="relative z-10 p-gutter-md flex items-start justify-between gap-gutter-sm">
+            <div class="flex flex-col gap-gutter-xs">
+              <span data-component-id="badge-numeric" data-component-type="badge" data-component-variant="numeric" role="status" class="inline-flex items-center justify-center px-gutter-md py-gutter-xs rounded-sm bg-dark-surface-container-highest border border-metallic-silver text-dark-on-surface font-mono tabular-nums w-fit">
+                <span data-design-text-token="mono-stat" class="text-mono-stat">94</span>
+              </span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-metallic-silver uppercase tracking-wider">RW • Argentina</span>
+            </div>
+
+            <div class="px-gutter-sm py-gutter-xs rounded-sm bg-dark-surface-container-lowest/90 border border-dark-outline-variant">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-dark-on-surface uppercase">FC Barcelona</span>
+            </div>
+          </header>
+
+          <!-- Card Bottom Identity & Stats -->
+          <div class="relative z-10 p-gutter-md flex flex-col gap-gutter-sm">
+            <div>
+              <p data-design-text-token="label-sm" class="font-label text-label-sm text-metallic-silver uppercase tracking-widest">Signature: Skyward Point</p>
+              <h3 data-design-text-token="headline-lg" class="font-display text-headline-lg text-dark-on-surface uppercase italic tracking-tight">
+                Lionel Messi
+              </h3>
+            </div>
+
+            <div class="grid grid-cols-3 gap-gutter-sm pt-gutter-sm border-t border-dark-outline-variant/80">
+              <div class="bg-dark-surface-container-lowest/85 rounded-sm p-gutter-sm flex flex-col items-center">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-dark-on-surface-variant uppercase">PAC</span>
+                <span data-design-text-token="mono-stat" class="font-mono text-mono-stat text-dark-on-surface tabular-nums">92</span>
+              </div>
+              <div class="bg-dark-surface-container-lowest/85 rounded-sm p-gutter-sm flex flex-col items-center">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-dark-on-surface-variant uppercase">SHO</span>
+                <span data-design-text-token="mono-stat" class="font-mono text-mono-stat text-dark-on-surface tabular-nums">91</span>
+              </div>
+              <div class="bg-dark-surface-container-lowest/85 rounded-sm p-gutter-sm flex flex-col items-center">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-dark-on-surface-variant uppercase">DRI</span>
+                <span data-design-text-token="mono-stat" class="font-mono text-mono-stat text-electric-blue tabular-nums">96</span>
+              </div>
+            </div>
+          </div>
+        </article>
+
+      </section>
+    </main>
+
+    <!-- BOTTOM LANDSCAPE CONTROL & RULES STRIP -->
+    <footer class="relative z-10 w-full px-page-margin py-gutter-md border-t border-dark-outline-variant/60 bg-dark-surface-container-lowest/90 flex flex-wrap items-center justify-between gap-gutter-md">
+      <div class="flex items-center gap-gutter-lg">
+        <div class="flex items-center gap-gutter-xs text-metallic-silver">
+          <span class="material-symbols-outlined text-title-md text-electric-blue" aria-hidden="true">gamepad</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm uppercase">Left Thumb: Virtual Joystick</span>
+        </div>
+        <div class="flex items-center gap-gutter-xs text-metallic-silver">
+          <span class="material-symbols-outlined text-title-md text-electric-blue" aria-hidden="true">touch_app</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm uppercase">Right Thumb: Shoot • Pass • Sprint • Skill • Tackle • Switch</span>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-gutter-md">
+        <div class="flex items-center gap-gutter-xs text-dark-on-surface-variant">
+          <span class="material-symbols-outlined text-title-md text-dark-tertiary" aria-hidden="true">gavel</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm uppercase">VAR Review &amp; Offside Active</span>
+        </div>
+        <div class="flex items-center gap-gutter-xs text-dark-on-surface-variant">
+          <span class="material-symbols-outlined text-title-md text-electric-blue" aria-hidden="true">videocam</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm uppercase">Auto Slow-Mo Goal Replay</span>
+        </div>
+      </div>
+    </footer>
+
+  </div>
+
+  <script>
+    function selectSuperstar(player) {
+      const ronaldo = document.getElementById('card-ronaldo');
+      const messi = document.getElementById('card-messi');
+      if (!ronaldo || !messi) return;
+      if (player === 'ronaldo') {
+        ronaldo.classList.remove('border', 'border-dark-outline-variant');
+        ronaldo.classList.add('border-2', 'border-electric-blue');
+        messi.classList.remove('border-2', 'border-electric-blue');
+        messi.classList.add('border', 'border-dark-outline-variant');
+      } else {
+        messi.classList.remove('border', 'border-dark-outline-variant');
+        messi.classList.add('border-2', 'border-electric-blue');
+        ronaldo.classList.remove('border-2', 'border-electric-blue');
+        ronaldo.classList.add('border', 'border-dark-outline-variant');
+      }
+    }
+  </script>
+
+
+</body></html>

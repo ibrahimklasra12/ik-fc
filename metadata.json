@@ -1,0 +1,6 @@
+{
+  "name": "IK FC 2026",
+  "description": "2011–12 Classic Era landscape football game featuring Real Madrid vs FC Barcelona, manual & auto player switching, VAR reviews, and slow-mo goal replays.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
