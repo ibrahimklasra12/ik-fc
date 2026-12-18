@@ -11,7 +11,7 @@ interface BeforeInstallPromptEvent extends Event {
 
 const OFFLINE_CACHE_NAME = 'ik-fc-2026-offline-assets-v1';
 
-export type OfflinePackState = 'idle' | 'downloading' | 'ready';
+export type OfflinePackState = 'idle' | 'downloading' | 'ready' | 'error';
 
 export function usePWAInstall() {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
@@ -45,14 +45,16 @@ export function usePWAInstall() {
     window.addEventListener('beforeinstallprompt', onBeforeInstallPrompt);
     window.addEventListener('appinstalled', onAppInstalled);
 
-    // Check if core 3D game assets are already cached locally
     if ('caches' in window) {
       caches
         .open(OFFLINE_CACHE_NAME)
         .then(async (cache) => {
           const base = import.meta.env.BASE_URL;
-          const match = await cache.match(`${base}models/player.glb`);
-          if (match) {
+          const [modelMatch, dracoMatch] = await Promise.all([
+            cache.match(`${base}models/player.glb`),
+            cache.match(`${base}draco/draco_decoder.wasm`),
+          ]);
+          if (modelMatch && dracoMatch) {
             setOfflineState('ready');
             setDownloadProgress(100);
           }
@@ -76,14 +78,19 @@ export function usePWAInstall() {
     return outcome;
   }, [deferredPrompt]);
 
-  // Pre-cache all 3D models, Draco decoders, images, and app shell for 100% offline gameplay
+  // Pre-cache all 3D models, Draco decoders, images, and app shell and verify actual completion
   const downloadOfflineGame = useCallback(async () => {
     if (offlineState === 'downloading') return;
+    if (!('caches' in window)) {
+      setOfflineState('error');
+      return;
+    }
+
     setOfflineState('downloading');
-    setDownloadProgress(10);
+    setDownloadProgress(5);
 
     const base = import.meta.env.BASE_URL;
-    const assetUrls = [
+    const coreAssetUrls = [
       `${base}`,
       `${base}models/player.glb`,
       `${base}models/body-bw.png`,
@@ -91,34 +98,44 @@ export function usePWAInstall() {
       `${base}draco/draco_decoder.js`,
       `${base}draco/draco_decoder.wasm`,
       `${base}draco/draco_wasm_wrapper.js`,
+    ];
+    const optionalAssetUrls = [
       `${base}images/ronaldo-hero.jpg`,
       `${base}images/messi-hero.jpg`,
       `${base}images/stadium-bg.jpg`,
       `${base}pwa-192x192.png`,
       `${base}pwa-512x512.png`,
     ];
+    const allUrls = [...coreAssetUrls, ...optionalAssetUrls];
 
     try {
-      if ('caches' in window) {
-        const cache = await caches.open(OFFLINE_CACHE_NAME);
-        let done = 0;
-        for (const url of assetUrls) {
-          try {
-            const res = await fetch(url, { cache: 'reload' });
-            if (res.ok) {
-              await cache.put(url, res);
-            }
-          } catch {
-            // Continue caching remaining assets cleanly even if one optional request fails
+      const cache = await caches.open(OFFLINE_CACHE_NAME);
+      let done = 0;
+      let coreSuccessCount = 0;
+
+      for (const url of allUrls) {
+        const isCore = coreAssetUrls.includes(url);
+        try {
+          const res = await fetch(url, { cache: 'reload' });
+          if (res.ok) {
+            await cache.put(url, res);
+            if (isCore) coreSuccessCount += 1;
           }
-          done += 1;
-          setDownloadProgress(Math.round((done / assetUrls.length) * 100));
+        } catch {
+          // Recorded via coreSuccessCount check below
         }
+        done += 1;
+        setDownloadProgress(Math.round((done / allUrls.length) * 100));
       }
-      setOfflineState('ready');
-      setDownloadProgress(100);
+
+      if (coreSuccessCount === coreAssetUrls.length) {
+        setOfflineState('ready');
+        setDownloadProgress(100);
+      } else {
+        setOfflineState('error');
+      }
     } catch {
-      setOfflineState('idle');
+      setOfflineState('error');
     }
   }, [offlineState]);
 

@@ -1,12 +1,13 @@
 import React, { useState } from 'react';
-import { CLUBS, PLAYERS, STADIUMS, STITCH_IMAGES } from '../data/gameData';
+import { CLUBS, GAME_MODES, PLAYERS, STADIUMS, STITCH_IMAGES } from '../data/gameData';
 import { OfflinePackState } from '../hooks/usePWAInstall';
-import { GameSettings, MatchSelection, ScreenId, SuperstarId } from '../types/game';
+import { CareerSeasonState, GameSettings, MatchSelection, ScreenId, SuperstarId } from '../types/game';
 import { soundFx } from '../utils/soundFx';
 
 interface MainMenuProps {
   selection: MatchSelection;
   settings: GameSettings;
+  career: CareerSeasonState | null;
   isOnline: boolean;
   canPromptInstall: boolean;
   isInstalled: boolean;
@@ -17,6 +18,7 @@ interface MainMenuProps {
   onDownloadOfflineGame: () => Promise<void>;
   onSelectSuperstar: (star: SuperstarId) => void;
   onSelectClub: (club: 'real_madrid' | 'fc_barcelona') => void;
+  onUpdateSelection: (patch: Partial<MatchSelection>) => void;
   onNavigate: (screen: ScreenId) => void;
   onStartMatch: () => void;
 }
@@ -24,6 +26,7 @@ interface MainMenuProps {
 export const MainMenu: React.FC<MainMenuProps> = ({
   selection,
   settings,
+  career,
   isOnline,
   canPromptInstall,
   isInstalled,
@@ -34,12 +37,16 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   onDownloadOfflineGame,
   onSelectSuperstar,
   onSelectClub,
+  onUpdateSelection,
   onNavigate,
   onStartMatch,
 }) => {
   const [ronaldoImgErr, setRonaldoImgErr] = useState(false);
   const [messiImgErr, setMessiImgErr] = useState(false);
   const [installHelpOpen, setInstallHelpOpen] = useState(false);
+  const [creditsOpen, setCreditsOpen] = useState(false);
+
+  const activeGameMode = selection.gameMode ?? 'classic_match';
 
   const ronaldo = PLAYERS.find((p) => p.id === 'ronaldo')!;
   const messi = PLAYERS.find((p) => p.id === 'messi')!;
@@ -83,7 +90,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
               Kick Off Match
             </h2>
             <p className="font-body text-body-md text-dark-on-surface-variant text-pretty">
-              Command {selectedClub.name} at {selectedStadium.name} with realistic 3D broadcast cameras, strict manual switching, set pieces, and slow-mo replays.
+              Command {selectedClub.name} at {selectedStadium.name} with realistic 3D broadcast cameras, smart &amp; manual switching, set pieces, and slow-mo replays.
             </p>
           </div>
 
@@ -119,7 +126,40 @@ export const MainMenu: React.FC<MainMenuProps> = ({
             })}
           </div>
 
-          {/* Primary PLAY MATCH CTA */}
+          {/* Game Modes Selector */}
+          <div className="flex flex-col gap-1.5">
+            <span className="font-label text-[11px] text-metallic-silver uppercase tracking-wider">
+              Game Modes
+            </span>
+            <div className="grid grid-cols-3 gap-1.5">
+              {GAME_MODES.map((gm) => {
+                const active = activeGameMode === gm.id;
+                return (
+                  <button
+                    key={gm.id}
+                    type="button"
+                    title={gm.subtitle}
+                    onClick={() => {
+                      soundFx.playClick();
+                      onUpdateSelection({ gameMode: gm.id });
+                    }}
+                    className={`px-2 py-2 rounded border flex flex-col items-center gap-1 text-center transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-electric-blue/15 border-electric-blue text-electric-blue'
+                        : 'bg-dark-surface-container-low border-dark-outline-variant text-dark-on-surface-variant hover:border-electric-blue hover:text-dark-on-surface'
+                    }`}
+                  >
+                    <span className="material-symbols-outlined text-base" aria-hidden="true">
+                      {gm.icon}
+                    </span>
+                    <span className="font-label text-[10px] uppercase leading-tight">{gm.title}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Primary PLAY MATCH / KICK OFF CTA */}
           <button
             type="button"
             onClick={() => {
@@ -132,35 +172,70 @@ export const MainMenu: React.FC<MainMenuProps> = ({
               <span className="material-symbols-outlined text-headline-md" aria-hidden="true">
                 sports_soccer
               </span>
-              <span className="font-headline text-title-lg uppercase">Play Match</span>
+              <span className="font-headline text-title-lg uppercase">Kick Off / Play Match</span>
             </span>
             <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
               arrow_forward
             </span>
           </button>
 
-          {/* DOWNLOAD GAME (Offline Pack) & INSTALL APP (PWA) Row */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm">
+          {/* CAREER MODE CTA */}
+          <button
+            type="button"
+            onClick={() => {
+              soundFx.playClick();
+              onNavigate('CAREER');
+            }}
+            className="w-full inline-flex items-center justify-between px-gutter-md py-3 rounded bg-dark-surface-container-high border border-amber-400/60 text-white hover:border-amber-400 hover:bg-amber-400/10 transition-colors cursor-pointer"
+          >
+            <span className="flex items-center gap-gutter-sm text-left">
+              <span className="material-symbols-outlined text-title-lg text-amber-400" aria-hidden="true">
+                emoji_events
+              </span>
+              <span>
+                <span className="block font-headline text-sm uppercase tracking-wider text-white">
+                  Career Mode • Season League
+                </span>
+                <span className="block font-label text-[11px] uppercase text-metallic-silver">
+                  {career && career.started
+                    ? `Season ${career.seasonNumber} • ${CLUBS[career.userClub].shortCode} • ${
+                        career.fixtures.filter((f) => f.isUserMatch && f.played).length
+                      }/7 Played`
+                    : 'League Table • Top Scorers • Trophies'}
+                </span>
+              </span>
+            </span>
+            <span className="material-symbols-outlined text-title-md text-amber-400" aria-hidden="true">
+              chevron_right
+            </span>
+          </button>
+
+          {/* DOWNLOAD GAME, INSTALL APP & CREDITS Row */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-gutter-sm">
             <button
               type="button"
               onClick={() => {
                 soundFx.playConfirm();
                 onDownloadOfflineGame();
               }}
-              className={`px-3 py-2.5 rounded border flex items-center justify-center gap-2 font-label text-xs uppercase transition-colors cursor-pointer ${
+              className={`px-3 py-2.5 rounded border flex items-center justify-center gap-1.5 font-label text-xs uppercase transition-colors cursor-pointer ${
                 offlineState === 'ready'
                   ? 'bg-pitch-green/15 border-pitch-green/70 text-pitch-green'
+                  : offlineState === 'error'
+                  ? 'bg-card-red/15 border-card-red/70 text-card-red'
                   : 'bg-dark-surface-container-low border-dark-outline-variant text-dark-on-surface hover:border-electric-blue'
               }`}
             >
               <span className="material-symbols-outlined text-title-md" aria-hidden="true">
-                {offlineState === 'ready' ? 'download_done' : 'download'}
+                {offlineState === 'ready' ? 'download_done' : offlineState === 'error' ? 'refresh' : 'download'}
               </span>
               <span>
                 {offlineState === 'downloading'
-                  ? `Downloading ${downloadProgress}%`
+                  ? `${downloadProgress}%`
                   : offlineState === 'ready'
-                  ? 'Offline Ready'
+                  ? 'Downloaded'
+                  : offlineState === 'error'
+                  ? 'Retry'
                   : 'Download Game'}
               </span>
             </button>
@@ -169,7 +244,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
               type="button"
               onClick={handleInstallClick}
               disabled={isInstalled}
-              className={`px-3 py-2.5 rounded border flex items-center justify-center gap-2 font-label text-xs uppercase transition-colors ${
+              className={`px-3 py-2.5 rounded border flex items-center justify-center gap-1.5 font-label text-xs uppercase transition-colors ${
                 isInstalled
                   ? 'bg-pitch-green/15 border-pitch-green/60 text-pitch-green cursor-default'
                   : 'bg-dark-surface-container-low border-electric-blue/60 text-electric-blue hover:bg-electric-blue/10 cursor-pointer'
@@ -178,9 +253,40 @@ export const MainMenu: React.FC<MainMenuProps> = ({
               <span className="material-symbols-outlined text-title-md" aria-hidden="true">
                 {isInstalled ? 'verified' : 'install_mobile'}
               </span>
-              <span>{isInstalled ? 'App Installed' : 'Install App'}</span>
+              <span>{isInstalled ? 'Installed' : 'Install App'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                soundFx.playClick();
+                setCreditsOpen(true);
+              }}
+              className="px-3 py-2.5 rounded border bg-dark-surface-container-low border-dark-outline-variant text-metallic-silver hover:border-electric-blue hover:text-white flex items-center justify-center gap-1.5 font-label text-xs uppercase transition-colors cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-title-md" aria-hidden="true">
+                info
+              </span>
+              <span>Credits</span>
             </button>
           </div>
+
+          {/* Verified Offline Pack Confirmation */}
+          {offlineState === 'ready' && (
+            <div className="rounded bg-pitch-green/10 border border-pitch-green/50 px-3 py-2 text-xs font-body text-pitch-green flex items-center gap-2">
+              <span className="material-symbols-outlined text-base" aria-hidden="true">check_circle</span>
+              <span>
+                <strong>YOUR GAME IS DOWNLOADED!</strong> You can now play it offline.
+              </span>
+            </div>
+          )}
+
+          {offlineState === 'error' && (
+            <div className="rounded bg-card-red/10 border border-card-red/50 px-3 py-2 text-xs font-body text-card-red flex items-center gap-2">
+              <span className="material-symbols-outlined text-base" aria-hidden="true">warning</span>
+              <span>Offline download incomplete — check connection and tap Retry.</span>
+            </div>
+          )}
 
           {/* Install Instructions Helper (when native prompt is unavailable / iOS Safari) */}
           {installHelpOpen && !isInstalled && (
@@ -504,6 +610,53 @@ export const MainMenu: React.FC<MainMenuProps> = ({
           </div>
         </article>
       </section>
+
+      {/* CREDITS MODAL */}
+      {creditsOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Game Credits"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setCreditsOpen(false);
+          }}
+          className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-md rounded-xl bg-dark-surface-container border border-electric-blue/60 p-6 flex flex-col gap-4 shadow-2xl text-center">
+            <div className="flex flex-col gap-1">
+              <span className="font-label text-xs text-electric-blue uppercase tracking-widest">
+                IK FC 2026 · Ultimate Edition
+              </span>
+              <h3 className="font-display text-2xl italic uppercase text-white">
+                IBRAHIM KLASRA FOOTBALL CLUB
+              </h3>
+              <p className="font-label text-xs text-metallic-silver uppercase tracking-wider">
+                MADE BY IBRAHIM KLASRA
+              </p>
+            </div>
+
+            <div className="rounded-lg bg-dark-surface-container-low border border-dark-outline-variant p-4 text-xs font-body text-dark-on-surface-variant flex flex-col gap-2">
+              <p>
+                Created &amp; directed by <strong className="text-white">Ibrahim Klasra</strong>.
+              </p>
+              <p>
+                Featuring Cristiano Ronaldo (#7) Signature Finishes, Real Madrid vs FC Barcelona 2011–12 kits, living 3D stadium crew, dynamic weather, VAR &amp; referee bookings, and full offline PWA support.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                soundFx.playClick();
+                setCreditsOpen(false);
+              }}
+              className="w-full py-2.5 rounded-lg bg-electric-blue text-dark-on-primary-container font-headline text-sm uppercase hover:brightness-110 cursor-pointer"
+            >
+              Close Credits
+            </button>
+          </div>
+        </div>
+      )}
     </main>
   );
 };

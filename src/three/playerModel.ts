@@ -3,6 +3,52 @@ import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import { ClubId, KitVariant } from '../types/game';
 import { LoadedPlayerAssets } from './playerAssetLoader';
 
+export type ShotStyle =
+  | 'normal'
+  | 'power'
+  | 'bicycle'
+  | 'volley'
+  | 'scissor'
+  | 'chip'
+  | 'knuckle'
+  | 'curve';
+
+export type SkillStyle =
+  | 'stepover'
+  | 'double_stepover'
+  | 'ronaldo_chop'
+  | 'ball_roll'
+  | 'drag_back'
+  | 'body_feint'
+  | 'elastico'
+  | 'heel_flick'
+  | 'nutmeg';
+
+export type PlayerInteraction =
+  | 'high_five'
+  | 'shoulder_pat'
+  | 'encourage'
+  | 'call_pass'
+  | 'point_space'
+  | 'help_up'
+  | 'frustration'
+  | 'tackle_celebrate'
+  | 'miss_reaction'
+  | 'glance_pass';
+
+export type RefereeSignal =
+  | 'none'
+  | 'whistle'
+  | 'yellow_card'
+  | 'red_card'
+  | 'var_box'
+  | 'throw_in'
+  | 'corner'
+  | 'penalty'
+  | 'handball'
+  | 'offside'
+  | 'coin_toss';
+
 export type LocomotionState =
   | 'idle'
   | 'walk'
@@ -15,6 +61,7 @@ export type LocomotionState =
 export interface PlayerRig {
   root: THREE.Group;
   modelGroup: THREE.Group;
+  refCardMesh?: THREE.Mesh | null;
   mixer: THREE.AnimationMixer;
   actions: {
     idle: THREE.AnimationAction | null;
@@ -58,6 +105,7 @@ export interface ActiveIndicatorHandle {
   headMarker: THREE.Mesh;
   nameSprite: THREE.Sprite;
   setPlayerLabel: (number: number, shortName: string) => void;
+  setIndicatorTone: (tone: 'red' | 'yellow') => void;
   update: (
     dt: number,
     elapsed: number,
@@ -1283,6 +1331,7 @@ export function createFootballerRig(
   return {
     root,
     modelGroup,
+    refCardMesh: null,
     mixer,
     actions,
     currentLocomotion: 'idle',
@@ -1300,16 +1349,23 @@ export function createActivePlayerIndicator(): ActiveIndicatorHandle {
   const group = new THREE.Group();
   const disposables: { dispose: () => void }[] = [];
 
-  const ringGeo = new THREE.RingGeometry(0.62, 0.86, 36);
+  const RED_HEX = 0xef4444;
+  const YELLOW_HEX = 0xfacc15;
+  const RED_CSS = '#EF4444';
+  const YELLOW_CSS = '#FACC15';
+
+  let activeTone: 'red' | 'yellow' = 'red';
+
+  const ringGeo = new THREE.RingGeometry(0.64, 0.9, 36);
   const ringMat = new THREE.MeshBasicMaterial({
-    color: 0x00a3ff,
+    color: RED_HEX,
     side: THREE.DoubleSide,
     transparent: true,
     opacity: 0.94,
     depthWrite: false,
   });
-  const arrowGeo = new THREE.ConeGeometry(0.24, 0.4, 3);
-  const arrowMat = new THREE.MeshBasicMaterial({ color: 0x00a3ff });
+  const arrowGeo = new THREE.ConeGeometry(0.25, 0.42, 3);
+  const arrowMat = new THREE.MeshBasicMaterial({ color: RED_HEX });
   disposables.push(ringGeo, ringMat, arrowGeo, arrowMat);
 
   const ring = new THREE.Mesh(ringGeo, ringMat);
@@ -1319,18 +1375,30 @@ export function createActivePlayerIndicator(): ActiveIndicatorHandle {
 
   const arrow = new THREE.Mesh(arrowGeo, arrowMat);
   arrow.rotation.x = Math.PI / 2;
-  arrow.position.set(0, 0.07, 1.08);
+  arrow.position.set(0, 0.07, 1.12);
   group.add(arrow);
 
-  const headMarkerGeo = new THREE.ConeGeometry(0.22, 0.34, 4);
+  // Clearly visible RED / YELLOW overhead diamond-triangle pointer positioned above head without obstructing face/hair
+  const headMarkerGeo = new THREE.ConeGeometry(0.27, 0.44, 4);
   const headMarkerMat = new THREE.MeshBasicMaterial({
-    color: 0x00a3ff,
+    color: RED_HEX,
   });
-  disposables.push(headMarkerGeo, headMarkerMat);
+  const headOutlineGeo = new THREE.RingGeometry(0.22, 0.3, 4);
+  const headOutlineMat = new THREE.MeshBasicMaterial({
+    color: 0x090f1d,
+    side: THREE.DoubleSide,
+  });
+  disposables.push(headMarkerGeo, headMarkerMat, headOutlineGeo, headOutlineMat);
+
   const headMarker = new THREE.Mesh(headMarkerGeo, headMarkerMat);
   headMarker.rotation.x = Math.PI;
-  headMarker.position.y = 2.58;
+  headMarker.position.y = 2.68;
   group.add(headMarker);
+
+  const headRim = new THREE.Mesh(headOutlineGeo, headOutlineMat);
+  headRim.rotation.x = -Math.PI / 2;
+  headRim.position.y = -0.22;
+  headMarker.add(headRim);
 
   const labelCanvas = document.createElement('canvas');
   labelCanvas.width = 256;
@@ -1346,33 +1414,31 @@ export function createActivePlayerIndicator(): ActiveIndicatorHandle {
   disposables.push(labelTex, spriteMat);
 
   const nameSprite = new THREE.Sprite(spriteMat);
-  nameSprite.position.y = 3.02;
-  nameSprite.scale.set(2.3, 0.56, 1);
+  nameSprite.position.y = 3.16;
+  nameSprite.scale.set(2.35, 0.56, 1);
   nameSprite.renderOrder = 20;
   group.add(nameSprite);
 
   let currentLabel = '';
+  let currentNumber = 7;
+  let currentShortName = 'PLAYER';
   let popBoost = 0;
 
-  const setPlayerLabel = (number: number, shortName: string) => {
-    const key = `#${number} ${shortName}`;
-    if (key === currentLabel) return;
-    currentLabel = key;
-    popBoost = 0.35;
-
+  const redrawLabel = (number: number, shortName: string) => {
+    const toneCss = activeTone === 'yellow' ? YELLOW_CSS : RED_CSS;
     const ctx = labelCanvas.getContext('2d')!;
     ctx.clearRect(0, 0, 256, 64);
 
-    ctx.fillStyle = 'rgba(8, 14, 29, 0.88)';
+    ctx.fillStyle = 'rgba(8, 14, 29, 0.9)';
     ctx.beginPath();
     ctx.roundRect(12, 10, 232, 44, 8);
     ctx.fill();
 
-    ctx.strokeStyle = '#00A3FF';
-    ctx.lineWidth = 3;
+    ctx.strokeStyle = toneCss;
+    ctx.lineWidth = 3.5;
     ctx.stroke();
 
-    ctx.fillStyle = '#00A3FF';
+    ctx.fillStyle = toneCss;
     ctx.font = '800 22px "Spline Sans Mono", monospace';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
@@ -1383,6 +1449,27 @@ export function createActivePlayerIndicator(): ActiveIndicatorHandle {
     ctx.fillText(shortName.toUpperCase().slice(0, 10), 66, 33);
 
     labelTex.needsUpdate = true;
+  };
+
+  const setPlayerLabel = (number: number, shortName: string) => {
+    const key = `#${number} ${shortName} ${activeTone}`;
+    currentNumber = number;
+    currentShortName = shortName;
+    if (key === currentLabel) return;
+    currentLabel = key;
+    popBoost = 0.38;
+    redrawLabel(number, shortName);
+  };
+
+  const setIndicatorTone = (tone: 'red' | 'yellow') => {
+    if (activeTone === tone) return;
+    activeTone = tone;
+    const hex = tone === 'yellow' ? YELLOW_HEX : RED_HEX;
+    ringMat.color.setHex(hex);
+    arrowMat.color.setHex(hex);
+    headMarkerMat.color.setHex(hex);
+    currentLabel = `#${currentNumber} ${currentShortName} ${activeTone}`;
+    redrawLabel(currentNumber, currentShortName);
   };
 
   let curX = 0;
@@ -1405,22 +1492,22 @@ export function createActivePlayerIndicator(): ActiveIndicatorHandle {
       curZ = targetZ;
       initialized = true;
     } else {
-      curX = THREE.MathUtils.damp(curX, targetX, 22, dt);
-      curZ = THREE.MathUtils.damp(curZ, targetZ, 22, dt);
+      curX = THREE.MathUtils.damp(curX, targetX, 24, dt);
+      curZ = THREE.MathUtils.damp(curZ, targetZ, 24, dt);
     }
 
     group.position.set(curX, 0, curZ);
 
-    arrow.position.set(Math.sin(targetYaw) * 1.08, 0.07, Math.cos(targetYaw) * 1.08);
+    arrow.position.set(Math.sin(targetYaw) * 1.12, 0.07, Math.cos(targetYaw) * 1.12);
     arrow.rotation.y = targetYaw;
 
-    popBoost = Math.max(0, popBoost - dt * 1.8);
-    const hover = Math.sin(elapsed * 5.2) * 0.05;
-    headMarker.position.y = 2.58 + hover;
-    headMarker.rotation.y = elapsed * 2.1;
+    popBoost = Math.max(0, popBoost - dt * 2.0);
+    const hover = Math.sin(elapsed * 5.2) * 0.055;
+    headMarker.position.y = 2.68 + hover;
+    headMarker.rotation.y = elapsed * 2.3;
     headMarker.scale.setScalar(1 + popBoost);
-    nameSprite.position.y = 3.02 + hover;
-    ring.scale.setScalar(1 + popBoost * 0.35);
+    nameSprite.position.y = 3.16 + hover;
+    ring.scale.setScalar(1 + popBoost * 0.32);
   };
 
   return {
@@ -1430,6 +1517,7 @@ export function createActivePlayerIndicator(): ActiveIndicatorHandle {
     headMarker,
     nameSprite,
     setPlayerLabel,
+    setIndicatorTone,
     update,
     dispose: () => {
       disposables.forEach((d) => d.dispose());
@@ -1438,7 +1526,7 @@ export function createActivePlayerIndicator(): ActiveIndicatorHandle {
 }
 
 export function createRefereeRig(assets: LoadedPlayerAssets, maxAnisotropy: number): PlayerRig {
-  return createFootballerRig(
+  const rig = createFootballerRig(
     {
       playerId: 'referee',
       shortName: 'REF',
@@ -1450,6 +1538,30 @@ export function createRefereeRig(assets: LoadedPlayerAssets, maxAnisotropy: numb
     assets,
     maxAnisotropy
   );
+
+  if (rig.bones.rightHand) {
+    const cardGeo = new THREE.BoxGeometry(6.5, 9.5, 0.8);
+    const cardMat = new THREE.MeshStandardMaterial({
+      color: 0xfacc15,
+      emissive: 0xca8a04,
+      emissiveIntensity: 0.25,
+      roughness: 0.32,
+    });
+    const cardMesh = new THREE.Mesh(cardGeo, cardMat);
+    cardMesh.position.set(0, 9.5, 2.2);
+    cardMesh.visible = false;
+    rig.bones.rightHand.add(cardMesh);
+    rig.refCardMesh = cardMesh;
+
+    const origDispose = rig.dispose;
+    rig.dispose = () => {
+      cardGeo.dispose();
+      cardMat.dispose();
+      origDispose();
+    };
+  }
+
+  return rig;
 }
 
 export interface AnimationInput {
@@ -1465,13 +1577,23 @@ export interface AnimationInput {
   phaseOffset: number;
   isSprinting: boolean;
   isTackling: boolean;
+  isStandingTackle?: boolean;
+  isInjured?: boolean;
   isSkill: boolean;
+  skillStyle?: SkillStyle;
+  skillProgress?: number;
+  isDribbling?: boolean;
+  feintLean?: number;
   kickTimer: number;
   isPassKick?: boolean;
+  shotStyle?: ShotStyle;
   headerTimer?: number;
   diveDir: number;
-  celebration?: 'siuuu' | 'skyward' | 'slide' | null;
+  refSignal?: RefereeSignal;
+  celebration?: 'siuuu' | 'skyward' | 'slide' | 'hug' | 'motivate' | 'argue' | 'handshake' | null;
   celebrationTime?: number;
+  interaction?: PlayerInteraction | null;
+  interactionTime?: number;
 }
 
 function transitionLocomotion(rig: PlayerRig, next: LocomotionState, fadeSec = 0.14) {
@@ -1547,9 +1669,16 @@ export function animatePlayerRig(rig: PlayerRig, anim: AnimationInput) {
   // 2. Locomotion state & speed scaling on skeletal mixer
   if (anim.celebration === 'siuuu') {
     const ct = anim.celebrationTime ?? 0;
-    if (ct < 0.25) {
+    if (ct < 0.72) {
       transitionLocomotion(rig, 'run', 0.08);
-      if (rig.actions.run) rig.actions.run.timeScale = 1.45;
+      if (rig.actions.run) rig.actions.run.timeScale = 1.5;
+    } else {
+      transitionLocomotion(rig, 'idle', 0.1);
+    }
+  } else if (anim.celebration === 'hug') {
+    if (anim.speed > 1.4) {
+      transitionLocomotion(rig, 'run', 0.08);
+      if (rig.actions.run) rig.actions.run.timeScale = 1.32;
     } else {
       transitionLocomotion(rig, 'idle', 0.1);
     }
@@ -1599,34 +1728,65 @@ export function animatePlayerRig(rig: PlayerRig, anim: AnimationInput) {
   if (anim.celebration) {
     const ct = anim.celebrationTime ?? 0;
     if (anim.celebration === 'siuuu') {
-      if (ct < 0.25) {
+      if (ct < 0.72) {
+        // Phase 1: Sprint toward corner flag pumping fist
         rig.modelGroup.position.y = Math.abs(Math.sin(ct * 14)) * 0.06;
-      } else if (ct < 0.85) {
-        const p = (ct - 0.25) / 0.6;
+        rotateParentSpace(b.rightShoulder, _axisZ, -0.72);
+        rotateParentSpace(b.rightForeArm, _axisX, -0.65);
+      } else if (ct < 1.32) {
+        // Phase 2: Iconic soar & 180° mid-air spin
+        const p = (ct - 0.72) / 0.6;
         const arc = Math.sin(p * Math.PI);
-        rig.modelGroup.position.y = arc * 1.15;
+        rig.modelGroup.position.y = arc * 1.18;
         rig.modelGroup.rotation.y = p * Math.PI;
-        rotateParentSpace(b.leftShoulder, _axisZ, 0.55 * arc);
-        rotateParentSpace(b.rightShoulder, _axisZ, -0.55 * arc);
+        rotateParentSpace(b.leftShoulder, _axisZ, 0.6 * arc);
+        rotateParentSpace(b.rightShoulder, _axisZ, -0.6 * arc);
         rotateParentSpace(b.leftLeg, _axisX, 0.55 * arc);
         rotateParentSpace(b.rightLeg, _axisX, 0.55 * arc);
       } else {
-        const impact = Math.max(0, 1 - (ct - 0.85) * 4);
+        // Phase 3: SIUUU wide power stance facing the stands
+        const impact = Math.max(0, 1 - (ct - 1.32) * 4);
         rig.modelGroup.position.y = -0.14 - impact * 0.06;
         rig.modelGroup.rotation.y = Math.PI;
-        rotateParentSpace(b.spine2, _axisX, -0.22);
-        rotateParentSpace(b.head, _axisX, -0.32);
-        rotateParentSpace(b.leftUpLeg, _axisZ, -0.32);
-        rotateParentSpace(b.rightUpLeg, _axisZ, 0.32);
+        rotateParentSpace(b.spine2, _axisX, -0.24);
+        rotateParentSpace(b.head, _axisX, -0.34);
+        rotateParentSpace(b.leftUpLeg, _axisZ, -0.34);
+        rotateParentSpace(b.rightUpLeg, _axisZ, 0.34);
         rotateParentSpace(b.leftUpLeg, _axisX, -0.2);
         rotateParentSpace(b.rightUpLeg, _axisX, -0.2);
         rotateParentSpace(b.leftLeg, _axisX, 0.38);
         rotateParentSpace(b.rightLeg, _axisX, 0.38);
-        rotateParentSpace(b.leftShoulder, _axisZ, 0.35);
-        rotateParentSpace(b.rightShoulder, _axisZ, -0.35);
-        rotateParentSpace(b.leftShoulder, _axisX, 0.42);
-        rotateParentSpace(b.rightShoulder, _axisX, 0.42);
+        rotateParentSpace(b.leftShoulder, _axisZ, 0.38);
+        rotateParentSpace(b.rightShoulder, _axisZ, -0.38);
+        rotateParentSpace(b.leftShoulder, _axisX, 0.44);
+        rotateParentSpace(b.rightShoulder, _axisX, 0.44);
       }
+      return;
+    } else if (anim.celebration === 'hug') {
+      const hop = anim.speed < 1.4 ? Math.abs(Math.sin(anim.elapsed * 7.5)) * 0.14 : 0;
+      rig.modelGroup.position.y = hop;
+      rotateParentSpace(b.leftShoulder, _axisX, -0.92);
+      rotateParentSpace(b.rightShoulder, _axisX, -0.92);
+      rotateParentSpace(b.leftArm, _axisY, 0.42);
+      rotateParentSpace(b.rightArm, _axisY, -0.42);
+      return;
+    } else if (anim.celebration === 'handshake') {
+      rotateParentSpace(b.rightShoulder, _axisX, -0.78);
+      rotateParentSpace(b.rightForeArm, _axisX, -0.22);
+      rotateParentSpace(b.spine2, _axisX, 0.12);
+      return;
+    } else if (anim.celebration === 'motivate') {
+      const clap = Math.sin(anim.elapsed * 12);
+      rotateParentSpace(b.leftShoulder, _axisX, -0.85);
+      rotateParentSpace(b.rightShoulder, _axisX, -0.85);
+      rotateParentSpace(b.leftForeArm, _axisY, -0.55 + clap * 0.35);
+      rotateParentSpace(b.rightForeArm, _axisY, 0.55 - clap * 0.35);
+      return;
+    } else if (anim.celebration === 'argue') {
+      const wave = Math.sin(anim.elapsed * 10);
+      rotateParentSpace(b.leftShoulder, _axisZ, 0.85 + wave * 0.25);
+      rotateParentSpace(b.rightShoulder, _axisZ, -0.85 - wave * 0.25);
+      rotateParentSpace(b.head, _axisY, wave * 0.25);
       return;
     } else if (anim.celebration === 'skyward') {
       rotateParentSpace(b.leftShoulder, _axisZ, 1.35);
@@ -1648,6 +1808,104 @@ export function animatePlayerRig(rig: PlayerRig, anim: AnimationInput) {
     }
   }
 
+  if (rig.refCardMesh) {
+    if (anim.refSignal === 'yellow_card' || anim.refSignal === 'red_card') {
+      rig.refCardMesh.visible = true;
+      const mat = rig.refCardMesh.material as THREE.MeshStandardMaterial;
+      if (anim.refSignal === 'red_card') {
+        mat.color.setHex(0xef4444);
+        mat.emissive.setHex(0x991b1b);
+      } else {
+        mat.color.setHex(0xfacc15);
+        mat.emissive.setHex(0xca8a04);
+      }
+    } else {
+      rig.refCardMesh.visible = false;
+    }
+  }
+
+  if (anim.refSignal && anim.refSignal !== 'none') {
+    if (anim.refSignal === 'yellow_card' || anim.refSignal === 'red_card') {
+      rotateParentSpace(b.rightShoulder, _axisZ, -1.35);
+      rotateParentSpace(b.rightShoulder, _axisX, -0.35);
+      rotateParentSpace(b.rightArm, _axisZ, -0.55);
+    } else if (anim.refSignal === 'var_box') {
+      const boxPulse = Math.sin(anim.elapsed * 7) * 0.25;
+      rotateParentSpace(b.leftShoulder, _axisX, -0.95);
+      rotateParentSpace(b.rightShoulder, _axisX, -0.95);
+      rotateParentSpace(b.leftForeArm, _axisZ, 0.7 + boxPulse);
+      rotateParentSpace(b.rightForeArm, _axisZ, -0.7 - boxPulse);
+    } else if (anim.refSignal === 'whistle') {
+      rotateParentSpace(b.rightShoulder, _axisX, -0.85);
+      rotateParentSpace(b.rightForeArm, _axisX, -1.1);
+    } else if (anim.refSignal === 'throw_in' || anim.refSignal === 'offside') {
+      rotateParentSpace(b.leftShoulder, _axisZ, 1.1);
+      rotateParentSpace(b.leftShoulder, _axisX, -0.35);
+    } else if (anim.refSignal === 'corner' || anim.refSignal === 'penalty') {
+      rotateParentSpace(b.rightShoulder, _axisX, -1.05);
+      rotateParentSpace(b.rightShoulder, _axisZ, -0.32);
+    } else if (anim.refSignal === 'handball') {
+      rotateParentSpace(b.leftShoulder, _axisX, -0.7);
+      rotateParentSpace(b.rightShoulder, _axisX, -0.7);
+      rotateParentSpace(b.rightForeArm, _axisZ, -0.45);
+    } else if (anim.refSignal === 'coin_toss') {
+      const flip = Math.abs(Math.sin(anim.elapsed * 8)) * 0.45;
+      rotateParentSpace(b.rightShoulder, _axisX, -0.95 - flip);
+    }
+  }
+
+  // Signature Ronaldo & Striker Shooting Animations (Bicycle Kick, Scissor, Volley, Power, Knuckleball, Chip)
+  if (anim.kickTimer > 0 && !anim.isPassKick) {
+    const p = clampVal(1 - anim.kickTimer / 0.52, 0, 1);
+    const arc = Math.sin(p * Math.PI);
+    const style = anim.shotStyle ?? 'normal';
+
+    if (style === 'bicycle') {
+      // Iconic Overhead Bicycle Kick: soaring jump + inverted back-arch + vertical scissoring strike!
+      rig.modelGroup.position.y = 0.25 + arc * 1.18;
+      rig.modelGroup.rotation.x = -arc * 2.15;
+      rotateParentSpace(b.spine, _axisX, -arc * 0.45);
+      rotateParentSpace(b.leftUpLeg, _axisX, -arc * 0.85);
+      rotateParentSpace(b.rightUpLeg, _axisX, -arc * 1.78 + p * 0.4);
+      rotateParentSpace(b.rightLeg, _axisX, 0.15);
+      rotateParentSpace(b.leftShoulder, _axisZ, arc * 0.75);
+      rotateParentSpace(b.rightShoulder, _axisZ, -arc * 0.75);
+      return;
+    } else if (style === 'scissor') {
+      // Acrobatic Side-Scissor Volley
+      rig.modelGroup.position.y = 0.15 + arc * 0.78;
+      rig.modelGroup.rotation.z = arc * 0.96;
+      rig.modelGroup.rotation.x = -arc * 0.65;
+      rotateParentSpace(b.rightUpLeg, _axisX, -arc * 1.32);
+      rotateParentSpace(b.rightUpLeg, _axisZ, arc * 0.52);
+      rotateParentSpace(b.leftShoulder, _axisZ, arc * 0.85);
+      rotateParentSpace(b.rightShoulder, _axisZ, -arc * 0.6);
+      return;
+    } else if (style === 'volley') {
+      // First-Time Mid-Air Volley
+      rig.modelGroup.position.y = arc * 0.46;
+      rig.modelGroup.rotation.z = arc * 0.42;
+      rotateParentSpace(b.spine2, _axisY, arc * 0.38);
+      rotateParentSpace(b.rightUpLeg, _axisX, -arc * 1.15);
+      rotateParentSpace(b.leftShoulder, _axisZ, arc * 0.52);
+      return;
+    } else if (style === 'power' || style === 'knuckle' || style === 'curve') {
+      // Signature Ronaldo Tomahawk / Knuckleball / Whipped Curler
+      rig.modelGroup.rotation.z = -arc * 0.28;
+      rotateParentSpace(b.spine2, _axisX, -arc * 0.18);
+      rotateParentSpace(b.leftShoulder, _axisZ, arc * 0.62);
+      rotateParentSpace(b.rightShoulder, _axisZ, -arc * 0.44);
+      rotateParentSpace(b.rightUpLeg, _axisX, p < 0.45 ? 0.48 : -0.82 * arc);
+      return;
+    } else if (style === 'chip') {
+      // Delicate Lobbed Chip Follow-Through
+      rig.modelGroup.position.y = arc * 0.12;
+      rotateParentSpace(b.spine2, _axisX, -arc * 0.12);
+      rotateParentSpace(b.rightUpLeg, _axisX, -arc * 0.62);
+      return;
+    }
+  }
+
   if (anim.diveDir !== 0) {
     rig.modelGroup.position.y = 0.56;
     rig.modelGroup.rotation.z = anim.diveDir * 1.28;
@@ -1658,63 +1916,203 @@ export function animatePlayerRig(rig: PlayerRig, anim: AnimationInput) {
 
   if ((anim.headerTimer ?? 0) > 0) {
     const p = 1 - (anim.headerTimer ?? 0) / 0.46;
-    const leap = Math.sin(clampVal(p, 0, 1) * Math.PI) * (isRonaldo ? 0.82 : 0.56);
+    const leap = Math.sin(clampVal(p, 0, 1) * Math.PI) * (isRonaldo ? 0.92 : 0.58);
     rig.modelGroup.position.y = leap;
-    rotateParentSpace(b.spine2, _axisX, Math.sin(clampVal(p, 0, 1) * Math.PI) * -0.2);
+    rotateParentSpace(b.spine2, _axisX, Math.sin(clampVal(p, 0, 1) * Math.PI) * -0.24);
+    rotateParentSpace(b.leftShoulder, _axisZ, Math.sin(clampVal(p, 0, 1) * Math.PI) * 0.45);
+    rotateParentSpace(b.rightShoulder, _axisZ, -Math.sin(clampVal(p, 0, 1) * Math.PI) * 0.45);
+    return;
+  }
+
+  if (anim.isInjured) {
+    rig.modelGroup.position.y = -0.38;
+    rig.modelGroup.rotation.x = 0.26;
+    rotateParentSpace(b.spine2, _axisX, 0.35);
+    rotateParentSpace(b.rightUpLeg, _axisX, -0.85);
+    rotateParentSpace(b.rightLeg, _axisX, 1.35);
+    rotateParentSpace(b.leftShoulder, _axisX, -0.65);
+    rotateParentSpace(b.rightShoulder, _axisX, -0.65);
     return;
   }
 
   if (anim.isTackling) {
-    // Low dynamic slide tackle posture (hip drop + extended strike boot + tucked trail leg + arm brace)
-    rig.modelGroup.position.y = -0.52;
-    rig.modelGroup.rotation.x = -0.68;
-    rotateParentSpace(b.spine, _axisX, 0.16);
-    rotateParentSpace(b.rightUpLeg, _axisX, -0.96);
-    rotateParentSpace(b.leftUpLeg, _axisX, 0.34);
-    rotateParentSpace(b.leftLeg, _axisX, 0.92);
-    rotateParentSpace(b.leftShoulder, _axisZ, 0.52);
-    rotateParentSpace(b.rightShoulder, _axisZ, -0.32);
-    return;
-  }
-
-  if (anim.isSkill) {
-    if (isRonaldo) {
-      const feint = Math.sin(anim.elapsed * 26);
-      rig.modelGroup.position.y = Math.abs(feint) * 0.08;
-      rig.modelGroup.rotation.z = feint * 0.22;
-      rotateParentSpace(b.spine2, _axisY, Math.cos(anim.elapsed * 26) * 0.34);
-    } else if (isMessi) {
-      const feint = Math.sin(anim.elapsed * 28);
-      rig.modelGroup.position.y = -0.05;
-      rig.modelGroup.rotation.z = feint * 0.26;
-      rotateParentSpace(b.spine2, _axisZ, -feint * 0.18);
+    if (anim.isStandingTackle) {
+      // Quick upright standing poke tackle lunge
+      rig.modelGroup.position.y = -0.08;
+      rig.modelGroup.rotation.x = 0.12;
+      rotateParentSpace(b.rightUpLeg, _axisX, -0.78);
+      rotateParentSpace(b.leftUpLeg, _axisX, 0.38);
+      rotateParentSpace(b.leftShoulder, _axisZ, 0.42);
+      rotateParentSpace(b.rightShoulder, _axisZ, -0.42);
     } else {
-      const feint = Math.sin(anim.elapsed * 22);
-      rig.modelGroup.rotation.z = feint * 0.18;
+      // Low dynamic slide tackle posture (hip drop + extended strike boot + tucked trail leg + arm brace)
+      rig.modelGroup.position.y = -0.52;
+      rig.modelGroup.rotation.x = -0.68;
+      rotateParentSpace(b.spine, _axisX, 0.16);
+      rotateParentSpace(b.rightUpLeg, _axisX, -0.96);
+      rotateParentSpace(b.leftUpLeg, _axisX, 0.34);
+      rotateParentSpace(b.leftLeg, _axisX, 0.92);
+      rotateParentSpace(b.leftShoulder, _axisZ, 0.52);
+      rotateParentSpace(b.rightShoulder, _axisZ, -0.32);
     }
     return;
   }
 
-  // Natural athletic banking into turns + sprint drive + signature posture
-  const bankRoll = clampVal(-turnRate * 0.048, -0.22, 0.22);
-  if (Math.abs(bankRoll) > 0.01 && anim.speed > 0.6) {
+  if (anim.isSkill) {
+    const sStyle = anim.skillStyle ?? 'stepover';
+    const p = clampVal(anim.skillProgress ?? 0.5, 0, 1);
+    const arc = Math.sin(p * Math.PI);
+
+    if (sStyle === 'stepover') {
+      const feint = Math.sin(p * Math.PI * 2);
+      rig.modelGroup.position.y = Math.abs(feint) * 0.08;
+      rig.modelGroup.rotation.z = feint * 0.24;
+      rotateParentSpace(b.rightUpLeg, _axisZ, feint * 0.52);
+      rotateParentSpace(b.leftUpLeg, _axisZ, -feint * 0.36);
+      rotateParentSpace(b.spine2, _axisY, Math.cos(p * Math.PI * 2) * 0.34);
+    } else if (sStyle === 'double_stepover') {
+      const feint = Math.sin(p * Math.PI * 4);
+      rig.modelGroup.position.y = Math.abs(feint) * 0.09;
+      rig.modelGroup.rotation.z = feint * 0.28;
+      rotateParentSpace(b.rightUpLeg, _axisZ, feint * 0.56);
+      rotateParentSpace(b.leftUpLeg, _axisZ, -feint * 0.56);
+      rotateParentSpace(b.spine2, _axisY, -feint * 0.38);
+      rotateParentSpace(b.leftShoulder, _axisZ, feint * 0.3);
+      rotateParentSpace(b.rightShoulder, _axisZ, -feint * 0.3);
+    } else if (sStyle === 'ronaldo_chop') {
+      // Iconic CR7 mid-sprint heel chop behind standing leg + sharp torso lean
+      rig.modelGroup.position.y = arc * 0.14;
+      rig.modelGroup.rotation.z = arc * 0.34;
+      rig.modelGroup.rotation.y = -arc * 0.45;
+      rotateParentSpace(b.rightUpLeg, _axisX, arc * 0.38);
+      rotateParentSpace(b.rightUpLeg, _axisZ, -arc * 0.62);
+      rotateParentSpace(b.rightLeg, _axisX, arc * 0.65);
+      rotateParentSpace(b.spine2, _axisY, arc * 0.42);
+      rotateParentSpace(b.leftShoulder, _axisZ, arc * 0.45);
+    } else if (sStyle === 'ball_roll') {
+      // Smooth sole drag roll laterally across body
+      rig.modelGroup.rotation.z = arc * 0.18;
+      rotateParentSpace(b.rightUpLeg, _axisX, -0.35 * arc);
+      rotateParentSpace(b.rightUpLeg, _axisZ, Math.sin(p * Math.PI * 1.5) * 0.42);
+      rotateParentSpace(b.spine2, _axisY, -arc * 0.22);
+    } else if (sStyle === 'drag_back') {
+      const sweep = Math.sin(p * Math.PI * 2);
+      rig.modelGroup.rotation.y = sweep * 0.48;
+      rotateParentSpace(b.rightUpLeg, _axisX, 0.55 * sweep);
+      rotateParentSpace(b.spine2, _axisX, -0.16);
+    } else if (sStyle === 'body_feint') {
+      const drop = Math.sin(p * Math.PI * 2);
+      rig.modelGroup.position.y = -0.08 * Math.abs(drop);
+      rig.modelGroup.rotation.z = drop * 0.36;
+      rotateParentSpace(b.spine2, _axisZ, -drop * 0.28);
+      rotateParentSpace(b.leftShoulder, _axisZ, drop * 0.38);
+      rotateParentSpace(b.rightShoulder, _axisZ, drop * 0.25);
+    } else if (sStyle === 'elastico') {
+      // Whip outside-to-inside flick with rapid ankle snap
+      const whip = Math.sin(p * Math.PI * 2.5);
+      rig.modelGroup.position.y = arc * 0.06;
+      rig.modelGroup.rotation.z = -whip * 0.28;
+      rotateParentSpace(b.rightUpLeg, _axisZ, whip * 0.58);
+      rotateParentSpace(b.rightLeg, _axisX, Math.abs(whip) * 0.48);
+      rotateParentSpace(b.spine2, _axisY, whip * 0.32);
+    } else if (sStyle === 'heel_flick') {
+      // Back-heel flick pop over defender's foot
+      rig.modelGroup.position.y = arc * 0.16;
+      rig.modelGroup.rotation.x = 0.22 * arc;
+      rotateParentSpace(b.rightUpLeg, _axisX, 0.72 * arc);
+      rotateParentSpace(b.rightLeg, _axisX, 0.92 * arc);
+      rotateParentSpace(b.spine2, _axisX, 0.22 * arc);
+    } else {
+      // Nutmeg quick flick lunge
+      rig.modelGroup.position.y = 0.06 * arc;
+      rotateParentSpace(b.rightUpLeg, _axisX, -0.62 * arc);
+      rotateParentSpace(b.spine2, _axisY, 0.32 * arc);
+    }
+    return;
+  }
+
+  // Contextual player interactions (hand gestures, calling for pass, teammate support, frustration)
+  if (anim.interaction) {
+    const it = anim.interactionTime ?? anim.elapsed;
+    const wave = Math.sin(it * 10);
+    if (anim.interaction === 'call_pass') {
+      rotateParentSpace(b.rightShoulder, _axisZ, -1.25 - wave * 0.18);
+      rotateParentSpace(b.rightShoulder, _axisX, -0.35);
+      rotateParentSpace(b.head, _axisY, wave * 0.12);
+    } else if (anim.interaction === 'point_space') {
+      rotateParentSpace(b.rightShoulder, _axisX, -1.15);
+      rotateParentSpace(b.rightShoulder, _axisZ, -0.2);
+      rotateParentSpace(b.spine2, _axisY, -0.18);
+    } else if (anim.interaction === 'high_five') {
+      rotateParentSpace(b.rightShoulder, _axisX, -1.05);
+      rotateParentSpace(b.rightShoulder, _axisZ, -0.35);
+      rotateParentSpace(b.rightForeArm, _axisX, -0.25 + wave * 0.15);
+    } else if (anim.interaction === 'shoulder_pat') {
+      rotateParentSpace(b.leftShoulder, _axisX, -0.82);
+      rotateParentSpace(b.leftArm, _axisY, 0.32 + wave * 0.12);
+    } else if (anim.interaction === 'encourage') {
+      const clap = Math.sin(it * 13);
+      rotateParentSpace(b.leftShoulder, _axisX, -0.85);
+      rotateParentSpace(b.rightShoulder, _axisX, -0.85);
+      rotateParentSpace(b.leftForeArm, _axisY, -0.5 + clap * 0.32);
+      rotateParentSpace(b.rightForeArm, _axisY, 0.5 - clap * 0.32);
+    } else if (anim.interaction === 'help_up') {
+      rotateParentSpace(b.spine, _axisX, 0.38);
+      rotateParentSpace(b.rightShoulder, _axisX, -0.95);
+      rotateParentSpace(b.rightForeArm, _axisX, -0.25);
+    } else if (anim.interaction === 'tackle_celebrate') {
+      rotateParentSpace(b.rightShoulder, _axisX, -0.95);
+      rotateParentSpace(b.rightForeArm, _axisX, -0.9);
+      rotateParentSpace(b.spine2, _axisX, -0.16);
+    } else if (anim.interaction === 'miss_reaction' || anim.interaction === 'frustration') {
+      rotateParentSpace(b.leftShoulder, _axisZ, 1.15);
+      rotateParentSpace(b.rightShoulder, _axisZ, -1.15);
+      rotateParentSpace(b.leftForeArm, _axisX, -1.2);
+      rotateParentSpace(b.rightForeArm, _axisX, -1.2);
+      rotateParentSpace(b.head, _axisX, -0.28);
+    } else if (anim.interaction === 'glance_pass') {
+      rotateParentSpace(b.head, _axisY, Math.sin(it * 8) * 0.38);
+    }
+  }
+
+  // Natural athletic banking into turns + subtle close-control dribbling micro-feints + signature posture
+  const feintLean = anim.feintLean ?? 0;
+  const bankRoll = clampVal(-turnRate * 0.052 + feintLean * 0.24, -0.28, 0.28);
+  if (Math.abs(bankRoll) > 0.01 && anim.speed > 0.45) {
     rig.modelGroup.rotation.z = bankRoll;
-    rotateParentSpace(b.spine2, _axisY, clampVal(turnRate * 0.035, -0.18, 0.18));
+    rotateParentSpace(b.spine2, _axisY, clampVal(turnRate * 0.038 + feintLean * 0.16, -0.22, 0.22));
   }
 
   if (anim.speed > 0.35 && wantOneShot === 'none') {
     if (anim.isSprinting) {
       rotateParentSpace(b.spine, _axisX, 0.13);
     }
+    if (anim.isDribbling && !anim.isSprinting) {
+      // Ball-carrier eyes scanning space slightly while keeping compact dribble posture
+      rotateParentSpace(b.spine, _axisX, 0.06);
+      rotateParentSpace(b.head, _axisY, Math.sin(anim.elapsed * 3.1 + anim.phaseOffset) * 0.14);
+    }
     if (isRonaldo) {
       rotateParentSpace(b.spine2, _axisX, anim.isSprinting ? -0.14 : -0.08);
     } else if (isMessi) {
-      rotateParentSpace(b.spine2, _axisX, 0.12);
+      rotateParentSpace(b.spine2, _axisX, 0.14);
+      rig.modelGroup.position.y -= 0.03;
     }
   } else if (wantOneShot === 'none') {
-    const breath = Math.sin(anim.elapsed * 2.4 + anim.phaseOffset);
-    rotateParentSpace(b.spine2, _axisX, breath * 0.025);
-    rotateParentSpace(b.head, _axisY, Math.sin(anim.elapsed * 1.1 + anim.phaseOffset) * 0.06);
+    if (anim.isGk) {
+      // Goalkeeper ready bounce & defensive organizing gesture
+      const bounce = Math.abs(Math.sin(anim.elapsed * 4.5 + anim.phaseOffset)) * 0.035;
+      rig.modelGroup.position.y = -0.06 + bounce;
+      rotateParentSpace(b.spine, _axisX, 0.18);
+      rotateParentSpace(b.leftShoulder, _axisZ, 0.42);
+      rotateParentSpace(b.rightShoulder, _axisZ, -0.42);
+      rotateParentSpace(b.leftForeArm, _axisX, -0.68);
+      rotateParentSpace(b.rightForeArm, _axisX, -0.68);
+    } else {
+      const breath = Math.sin(anim.elapsed * 2.4 + anim.phaseOffset);
+      rotateParentSpace(b.spine2, _axisX, breath * 0.025);
+      rotateParentSpace(b.head, _axisY, Math.sin(anim.elapsed * 1.1 + anim.phaseOffset) * 0.06);
+    }
   }
 }
 

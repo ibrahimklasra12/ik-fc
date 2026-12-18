@@ -3,6 +3,7 @@ export type ScreenId =
   | 'TEAM_SELECTION'
   | 'PLAYER_SELECTION'
   | 'STADIUM_SELECTION'
+  | 'CAREER'
   | 'SETTINGS'
   | 'MATCH';
 
@@ -13,7 +14,9 @@ export type DifficultyLevel = 'semi_pro' | 'world_class' | 'legendary';
 export type FormationId = '4-2-3-1' | '4-3-3' | '4-4-2';
 export type KitVariant = 'home' | 'away';
 export type StadiumId = 'bernabeu_night' | 'camp_nou_evening' | 'mestalla_rain';
-export type GraphicsQuality = 'auto' | 'ultra' | 'high' | 'medium';
+export type WeatherMode = 'clear_day' | 'cloudy_day' | 'clear_night' | 'crisp_evening' | 'rain_night';
+export type GameModeId = 'classic_match' | 'ronaldo_superstar' | 'free_kick_challenge';
+export type GraphicsQuality = 'auto' | 'low' | 'medium' | 'high' | 'ultra';
 export type CameraDistance = 'close' | 'standard' | 'wide';
 export type ControlsScale = 'compact' | 'standard' | 'large';
 
@@ -69,7 +72,7 @@ export interface StadiumProfile {
   city: string;
   capacity: string;
   conditionLabel: string;
-  weather: 'clear_night' | 'crisp_evening' | 'rain_night';
+  weather: WeatherMode;
   turfPrimary: string;
   turfStripe: string;
   ballFriction: number;
@@ -99,5 +102,78 @@ export interface MatchSelection {
   awayKit: KitVariant;
   formation: FormationId;
   stadiumId: StadiumId;
+  weatherOverride?: 'auto' | WeatherMode;
+  gameMode?: GameModeId;
   userLineupIds?: string[];
+  activeCareerFixtureId?: string;
+  activeCareerOpponentName?: string;
+  activeCareerOpponentShort?: string;
 }
+
+export interface CareerClubStanding {
+  clubKey: string;
+  name: string;
+  shortCode: string;
+  color: string;
+  strength: number;
+  played: number;
+  won: number;
+  drawn: number;
+  lost: number;
+  gf: number;
+  ga: number;
+  points: number;
+}
+
+export interface CareerFixture {
+  id: string;
+  round: number;
+  homeClubKey: string;
+  homeName: string;
+  homeShortCode: string;
+  awayClubKey: string;
+  awayName: string;
+  awayShortCode: string;
+  stadiumId: StadiumId;
+  played: boolean;
+  homeGoals?: number;
+  awayGoals?: number;
+  isUserMatch: boolean;
+}
+
+export interface CareerPlayerStat {
+  playerId: string;
+  name: string;
+  shortName: string;
+  clubName: string;
+  number: number;
+  goals: number;
+  assists: number;
+}
+
+export interface CareerTrophy {
+  id: string;
+  title: string;
+  season: number;
+  clubName: string;
+}
+
+export interface CareerSeasonState {
+  started: boolean;
+  seasonNumber: number;
+  managerName: string;
+  userClub: ClubId;
+  standings: CareerClubStanding[];
+  fixtures: CareerFixture[];
+  playerStats: CareerPlayerStat[];
+  trophies: CareerTrophy[];
+  seasonCompleted: boolean;
+}
+
+export interface MatchCompleteReport {
+  userScore: number;
+  aiScore: number;
+  goalsByProfileId: Record<string, number>;
+  assistsByProfileId: Record<string, number>;
+}
+

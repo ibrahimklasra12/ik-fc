@@ -1,5 +1,5 @@
 import React from 'react';
-import { STADIUMS } from '../data/gameData';
+import { STADIUMS, WEATHER_PRESETS } from '../data/gameData';
 import { MatchSelection } from '../types/game';
 import { soundFx } from '../utils/soundFx';
 
@@ -15,6 +15,10 @@ export const StadiumSelection: React.FC<StadiumSelectionProps> = ({
   onBack,
 }) => {
   const activeStadium = STADIUMS.find((s) => s.id === selection.stadiumId) ?? STADIUMS[0];
+  const activeWeather =
+    selection.weatherOverride && selection.weatherOverride !== 'auto'
+      ? selection.weatherOverride
+      : activeStadium.weather;
 
   return (
     <main className="relative z-10 flex-1 w-full px-4 sm:px-page-margin py-gutter-lg grid grid-cols-12 gap-gutter-lg lg:gap-gutter-xl items-stretch">
@@ -71,6 +75,38 @@ export const StadiumSelection: React.FC<StadiumSelectionProps> = ({
             })}
           </div>
 
+          {/* Match Weather Selection */}
+          <div className="flex flex-col gap-1.5">
+            <span className="font-label text-label-sm text-metallic-silver uppercase tracking-wider">
+              Match Weather Override
+            </span>
+            <div className="grid grid-cols-5 gap-1">
+              {WEATHER_PRESETS.map((w) => {
+                const selected = (selection.weatherOverride ?? 'auto') === w.id;
+                return (
+                  <button
+                    key={w.id}
+                    type="button"
+                    onClick={() => {
+                      soundFx.playClick();
+                      onUpdateSelection({ weatherOverride: w.id });
+                    }}
+                    className={`py-2 px-1 rounded border flex flex-col items-center gap-0.5 text-center transition-colors cursor-pointer ${
+                      selected
+                        ? 'bg-electric-blue border-electric-blue text-dark-on-primary-container'
+                        : 'bg-dark-surface-container-low border-dark-outline-variant text-dark-on-surface hover:border-electric-blue'
+                    }`}
+                  >
+                    <span className="material-symbols-outlined text-base" aria-hidden="true">
+                      {w.icon}
+                    </span>
+                    <span className="font-label text-[10px] uppercase">{w.shortLabel}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <button
             type="button"
             onClick={() => {
@@ -114,7 +150,7 @@ export const StadiumSelection: React.FC<StadiumSelectionProps> = ({
             <rect x="166" y="32" width="26" height="56" fill="none" stroke="rgba(255,255,255,0.65)" strokeWidth="1" />
           </svg>
 
-          {activeStadium.weather === 'rain_night' && (
+          {activeWeather === 'rain_night' && (
             <div
               className="absolute inset-0 pointer-events-none opacity-35"
               style={{
@@ -127,7 +163,13 @@ export const StadiumSelection: React.FC<StadiumSelectionProps> = ({
           <div
             className="absolute inset-0 pointer-events-none"
             style={{
-              background: `radial-gradient(circle at 50% 0%, ${activeStadium.ambientGlow}22, transparent 65%)`,
+              background: `radial-gradient(circle at 50% 0%, ${
+                activeWeather === 'clear_day'
+                  ? '#FDE04730'
+                  : activeWeather === 'cloudy_day'
+                  ? '#94A3B828'
+                  : `${activeStadium.ambientGlow}22`
+              }, transparent 65%)`,
             }}
           />
         </div>
@@ -140,13 +182,19 @@ export const StadiumSelection: React.FC<StadiumSelectionProps> = ({
           <div className="rounded-sm bg-dark-surface-container-low border border-dark-outline-variant p-gutter-md">
             <div className="font-label text-label-sm text-dark-on-surface-variant uppercase">Ball Glide Factor</div>
             <div className="font-mono text-title-lg text-electric-blue tabular-nums">
-              {activeStadium.ballFriction.toFixed(3)}
+              {activeWeather === 'rain_night' ? '0.991' : activeStadium.ballFriction.toFixed(3)}
             </div>
           </div>
           <div className="rounded-sm bg-dark-surface-container-low border border-dark-outline-variant p-gutter-md">
             <div className="font-label text-label-sm text-dark-on-surface-variant uppercase">Broadcast Lighting</div>
             <div className="font-title text-title-md text-dark-on-surface">
-              {activeStadium.weather === 'rain_night' ? 'Storm Floods' : 'Night Floodlights'}
+              {activeWeather === 'clear_day'
+                ? 'Sunny Daylight'
+                : activeWeather === 'cloudy_day'
+                ? 'Cloudy Overcast'
+                : activeWeather === 'rain_night'
+                ? 'Storm Floods'
+                : 'Night Floodlights'}
             </div>
           </div>
         </div>

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { CareerMode } from './components/CareerMode';
 import { LandscapeGuardOverlay } from './components/LandscapeGuardOverlay';
 import { MainMenu } from './components/MainMenu';
 import { MatchEngine } from './components/MatchEngine';
@@ -7,15 +8,31 @@ import { SettingsScreen } from './components/SettingsScreen';
 import { StadiumSelection } from './components/StadiumSelection';
 import { TeamSelection } from './components/TeamSelection';
 import { TopBroadcastHeader } from './components/TopBroadcastHeader';
-import { CLUBS, DEFAULT_SETTINGS, STITCH_IMAGES } from './data/gameData';
+import {
+  CLUBS,
+  createNewCareerSeason,
+  DEFAULT_SETTINGS,
+  recordUserCareerMatch,
+  STITCH_IMAGES,
+} from './data/gameData';
 import { useLandscapeOrientation } from './hooks/useLandscapeOrientation';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { usePWAInstall } from './hooks/usePWAInstall';
-import { ClubId, GameSettings, MatchSelection, ScreenId, SuperstarId } from './types/game';
+import {
+  CareerFixture,
+  CareerSeasonState,
+  ClubId,
+  GameSettings,
+  MatchCompleteReport,
+  MatchSelection,
+  ScreenId,
+  SuperstarId,
+} from './types/game';
 import { soundFx } from './utils/soundFx';
 
 const SETTINGS_STORAGE_KEY = 'ik_fc_2026_settings_v3';
 const SELECTION_STORAGE_KEY = 'ik_fc_2026_selection_v2';
+const CAREER_STORAGE_KEY = 'ik_fc_2026_career_v1';
 
 const DEFAULT_SELECTION: MatchSelection = {
   userClub: 'real_madrid',
@@ -59,6 +76,14 @@ export default function App() {
   const [selection, setSelection] = useState<MatchSelection>(() =>
     loadStored(SELECTION_STORAGE_KEY, DEFAULT_SELECTION)
   );
+  const [career, setCareer] = useState<CareerSeasonState | null>(() => {
+    try {
+      const raw = localStorage.getItem(CAREER_STORAGE_KEY);
+      return raw ? (JSON.parse(raw) as CareerSeasonState) : null;
+    } catch {
+      return null;
+    }
+  });
 
   useEffect(() => {
     soundFx.setEnabled(settings.soundEnabled);
@@ -77,6 +102,18 @@ export default function App() {
       // Ignore storage quota issues
     }
   }, [selection]);
+
+  useEffect(() => {
+    try {
+      if (career) {
+        localStorage.setItem(CAREER_STORAGE_KEY, JSON.stringify(career));
+      } else {
+        localStorage.removeItem(CAREER_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [career]);
 
   const handleUpdateSettings = (patch: Partial<GameSettings>) => {
     setSettings((prev) => ({ ...prev, ...patch }));
@@ -128,8 +165,66 @@ export default function App() {
   };
 
   const handleStartMatch = () => {
+    handleUpdateSelection({
+      activeCareerFixtureId: undefined,
+      activeCareerOpponentName: undefined,
+      activeCareerOpponentShort: undefined,
+    });
     void tryLockLandscape(true);
     setScreen('MATCH');
+  };
+
+  const handleStartCareer = (clubId: ClubId) => {
+    setCareer(createNewCareerSeason(clubId, 1, []));
+  };
+
+  const handleStartNextSeason = () => {
+    setCareer((prev) =>
+      prev ? createNewCareerSeason(prev.userClub, prev.seasonNumber + 1, prev.trophies) : null
+    );
+  };
+
+  const handleResetCareer = () => {
+    setCareer(null);
+  };
+
+  const handlePlayCareerFixture = (fixture: CareerFixture) => {
+    if (!career) return;
+    const userClub = career.userClub;
+    const isUserHome = fixture.homeClubKey === userClub;
+    const oppName = isUserHome ? fixture.awayName : fixture.homeName;
+    const oppShort = isUserHome ? fixture.awayShortCode : fixture.homeShortCode;
+    const star: SuperstarId = userClub === 'real_madrid' ? 'ronaldo' : 'messi';
+    handleUpdateSelection({
+      userClub,
+      featuredSuperstar: star,
+      captainId: star,
+      formation: CLUBS[userClub].defaultFormation,
+      stadiumId: fixture.stadiumId,
+      gameMode: 'classic_match',
+      userLineupIds: undefined,
+      activeCareerFixtureId: fixture.id,
+      activeCareerOpponentName: oppName,
+      activeCareerOpponentShort: oppShort,
+    });
+    void tryLockLandscape(true);
+    setScreen('MATCH');
+  };
+
+  const handleMatchComplete = (report: MatchCompleteReport) => {
+    const fixtureId = selection.activeCareerFixtureId;
+    if (!fixtureId) return;
+    setCareer((prev) => (prev ? recordUserCareerMatch(prev, fixtureId, report) : prev));
+  };
+
+  const handleExitFromMatch = () => {
+    const wasCareer = Boolean(selection.activeCareerFixtureId);
+    handleUpdateSelection({
+      activeCareerFixtureId: undefined,
+      activeCareerOpponentName: undefined,
+      activeCareerOpponentShort: undefined,
+    });
+    setScreen(wasCareer ? 'CAREER' : 'MAIN_MENU');
   };
 
   if (screen === 'MATCH') {
@@ -139,7 +234,9 @@ export default function App() {
           selection={selection}
           settings={settings}
           onUpdateSettings={handleUpdateSettings}
-          onExitToMenu={() => setScreen('MAIN_MENU')}
+          onUpdateSelection={handleUpdateSelection}
+          onMatchComplete={handleMatchComplete}
+          onExitToMenu={handleExitFromMatch}
           onToggleSound={handleToggleSound}
         />
         <LandscapeGuardOverlay
@@ -183,6 +280,7 @@ export default function App() {
         <MainMenu
           selection={selection}
           settings={settings}
+          career={career}
           isOnline={isOnline}
           canPromptInstall={canPromptInstall}
           isInstalled={isInstalled}
@@ -193,8 +291,20 @@ export default function App() {
           onDownloadOfflineGame={downloadOfflineGame}
           onSelectSuperstar={handleSelectSuperstar}
           onSelectClub={handleSelectClub}
+          onUpdateSelection={handleUpdateSelection}
           onNavigate={setScreen}
           onStartMatch={handleStartMatch}
+        />
+      )}
+
+      {screen === 'CAREER' && (
+        <CareerMode
+          career={career}
+          onStartCareer={handleStartCareer}
+          onStartNextSeason={handleStartNextSeason}
+          onResetCareer={handleResetCareer}
+          onPlayFixture={handlePlayCareerFixture}
+          onBack={() => setScreen('MAIN_MENU')}
         />
       )}
 

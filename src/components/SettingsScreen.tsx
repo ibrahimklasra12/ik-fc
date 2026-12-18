@@ -32,9 +32,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
   const graphicsOptions: { id: GraphicsQuality; label: string }[] = [
     { id: 'auto', label: 'Auto' },
-    { id: 'ultra', label: 'Ultra' },
+    { id: 'low', label: 'Low' },
+    { id: 'medium', label: 'Med' },
     { id: 'high', label: 'High' },
-    { id: 'medium', label: 'Medium' },
+    { id: 'ultra', label: 'Ultra' },
   ];
 
   const cameraDistances: { id: CameraDistance; label: string }[] = [
@@ -68,7 +69,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             <label className="font-label text-label-sm text-metallic-silver uppercase tracking-wider">
               Graphics Settings (3D Stadium, Grass &amp; Bloom)
             </label>
-            <div className="grid grid-cols-4 gap-gutter-sm">
+            <div className="grid grid-cols-5 gap-1.5">
               {graphicsOptions.map((opt) => (
                 <button
                   key={opt.id}
@@ -120,16 +121,47 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             <label className="font-label text-label-sm text-metallic-silver uppercase tracking-wider">
               Player Switching Mode
             </label>
-            <div className="rounded-md p-gutter-md bg-dark-surface-container-high border-2 border-electric-blue">
-              <div className="flex items-center justify-between">
-                <span className="font-title text-title-md text-dark-on-surface uppercase">
-                  Manual Only (Strict)
-                </span>
-                <span className="font-label text-label-sm text-electric-blue uppercase">Active</span>
-              </div>
-              <p className="font-body text-body-md text-dark-on-surface-variant">
-                Full player control. Your selected footballer never changes automatically—switch exclusively with the PLAYER SWITCH button or Q key.
-              </p>
+            <div className="grid grid-cols-2 gap-gutter-sm">
+              {([
+                {
+                  id: 'manual_auto' as const,
+                  label: 'Smart + Manual',
+                  desc: 'Auto-assists onto your teammate receiving the ball or closest to loose balls, plus Q / PLAYER SWITCH anytime.',
+                },
+                {
+                  id: 'manual_only' as const,
+                  label: 'Manual Only',
+                  desc: 'Strict manual lock. Selected player never changes automatically—switch exclusively with Q or PLAYER SWITCH.',
+                },
+              ]).map((mode) => {
+                const active =
+                  mode.id === 'manual_only'
+                    ? settings.switchMode === 'manual_only'
+                    : settings.switchMode !== 'manual_only';
+                return (
+                  <button
+                    key={mode.id}
+                    type="button"
+                    onClick={() => {
+                      soundFx.playClick();
+                      onUpdateSettings({ switchMode: mode.id });
+                    }}
+                    className={`rounded-md p-gutter-md border text-left transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-dark-surface-container-high border-2 border-electric-blue'
+                        : 'bg-dark-surface-container-low border-dark-outline-variant hover:border-electric-blue'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-title text-sm text-dark-on-surface uppercase">{mode.label}</span>
+                      {active && (
+                        <span className="font-label text-[10px] text-electric-blue uppercase">Active</span>
+                      )}
+                    </div>
+                    <p className="font-body text-xs text-dark-on-surface-variant mt-1">{mode.desc}</p>
+                  </button>
+                );
+              })}
             </div>
           </div>
 

@@ -1,6 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { CLUBS, PLAYERS, STADIUMS } from '../data/gameData';
+import {
+  CLUBS,
+  GOAL_BANNER_PRIMARY,
+  GOAL_BANNER_SECONDARY,
+  GOAL_COMMENTARY_LINES,
+  PLAYERS,
+  STADIUMS,
+} from '../data/gameData';
 import { BallRig, BALL_RADIUS, createMatchBall, updateBallVisual } from '../three/ballModel';
 import { loadPlayerAssets } from '../three/playerAssetLoader';
 import {
@@ -9,7 +16,11 @@ import {
   createActivePlayerIndicator,
   createFootballerRig,
   createRefereeRig,
+  PlayerInteraction,
   PlayerRig,
+  RefereeSignal,
+  ShotStyle,
+  SkillStyle,
 } from '../three/playerModel';
 import { afterSoftwareDraw, createStadiumRenderer } from '../three/rendererSetup';
 import {
@@ -20,7 +31,7 @@ import {
   PITCH_HALF_Z,
   StadiumHandle,
 } from '../three/stadiumBuilder';
-import { GameSettings, MatchSelection, PlayerProfile } from '../types/game';
+import { GameSettings, MatchCompleteReport, MatchSelection, PlayerProfile, WeatherMode } from '../types/game';
 import { requestLandscapeOrientation } from '../hooks/useLandscapeOrientation';
 import { soundFx } from '../utils/soundFx';
 import { MatchCameraMode, MatchSettingsPanel } from './MatchSettingsPanel';
@@ -29,11 +40,14 @@ interface MatchEngineProps {
   selection: MatchSelection;
   settings: GameSettings;
   onUpdateSettings: (patch: Partial<GameSettings>) => void;
+  onUpdateSelection: (patch: Partial<MatchSelection>) => void;
+  onMatchComplete?: (report: MatchCompleteReport) => void;
   onExitToMenu: () => void;
   onToggleSound: () => void;
 }
 
 type MatchPhase =
+  | 'INTRO'
   | 'KICKOFF'
   | 'LIVE'
   | 'SET_PIECE'
@@ -46,8 +60,19 @@ type MatchPhase =
 
 type CameraMode = MatchCameraMode;
 
+type CutawayType =
+  | 'NONE'
+  | 'SUB_BOARD'
+  | 'COACH_TACTICS'
+  | 'WARM_SUBS'
+  | 'CROWD_CHEER'
+  | 'GK_PREP'
+  | 'REF_ARGUE'
+  | 'CAPTAIN_MOTIVATE'
+  | 'INJURY_CHECK';
+
 interface SetPieceState {
-  type: 'FREE_KICK' | 'PENALTY';
+  type: 'FREE_KICK' | 'PENALTY' | 'CORNER_KICK' | 'THROW_IN';
   team: 'user' | 'ai';
   takerId: string;
   spotX: number;
@@ -79,13 +104,26 @@ interface SimPlayer {
   pas: number;
   def: number;
   skillTimer: number;
+  skillDuration: number;
+  skillStyle: SkillStyle;
+  lastSkillTime: number;
+  skillExitBoost: number;
+  wrongFootTimer: number;
+  feintLean: number;
+  interaction: PlayerInteraction | null;
+  interactionTimer: number;
   tackleTimer: number;
+  standingTackle: boolean;
+  injuredTimer: number;
   stunTimer: number;
   kickTimer: number;
+  shotStyle: ShotStyle;
   lastKickWasPass: boolean;
   headerTimer: number;
   diveDir: number;
   diveTimer: number;
+  yellowCount: number;
+  sentOff: boolean;
   phaseOffset: number;
   signatureCelebration: string;
 }
@@ -100,9 +138,11 @@ interface ReplayFrame {
     yaw: number;
     speed: number;
     kickTimer: number;
+    shotStyle: ShotStyle;
     lastKickWasPass: boolean;
     headerTimer: number;
     diveDir: number;
+    sentOff: boolean;
   }[];
 }
 
@@ -129,6 +169,12 @@ interface MatchStats {
   aiTackles: number;
   userFouls: number;
   aiFouls: number;
+  userCorners: number;
+  aiCorners: number;
+  userYellowCards: number;
+  aiYellowCards: number;
+  userRedCards: number;
+  aiRedCards: number;
   userPossessionTicks: number;
   aiPossessionTicks: number;
   varChecks: number;
@@ -237,13 +283,26 @@ function buildTeamEntities(
       pas: p.stats.pas,
       def: p.stats.def,
       skillTimer: 0,
+      skillDuration: 0.44,
+      skillStyle: 'stepover',
+      lastSkillTime: 0,
+      skillExitBoost: 0,
+      wrongFootTimer: 0,
+      feintLean: 0,
+      interaction: null,
+      interactionTimer: 0,
       tackleTimer: 0,
+      standingTackle: false,
+      injuredTimer: 0,
       stunTimer: 0,
       kickTimer: 0,
+      shotStyle: 'normal',
       lastKickWasPass: true,
       headerTimer: 0,
       diveDir: 0,
       diveTimer: 0,
+      yellowCount: 0,
+      sentOff: false,
       phaseOffset: idx * 0.9,
       signatureCelebration: p.signatureCelebration,
     };
@@ -261,6 +320,8 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
   selection,
   settings,
   onUpdateSettings,
+  onUpdateSelection,
+  onMatchComplete,
   onExitToMenu,
   onToggleSound,
 }) => {
@@ -273,19 +334,36 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
   useEffect(() => {
     cameraDistanceRef.current = settings.cameraDistance;
   }, [settings.cameraDistance]);
+  const switchModeRef = useRef(settings.switchMode);
+  useEffect(() => {
+    switchModeRef.current = settings.switchMode;
+  }, [settings.switchMode]);
 
   const userClub = CLUBS[selection.userClub];
   const aiClubId = selection.userClub === 'real_madrid' ? 'fc_barcelona' : 'real_madrid';
   const aiClub = CLUBS[aiClubId];
+  const aiDisplayName = selection.activeCareerOpponentName ?? aiClub.name;
+  const aiDisplayShort = selection.activeCareerOpponentShort ?? aiClub.shortCode;
   const stadium = STADIUMS.find((s) => s.id === selection.stadiumId) ?? STADIUMS[0];
+  const activeWeather: WeatherMode =
+    selection.weatherOverride && selection.weatherOverride !== 'auto'
+      ? selection.weatherOverride
+      : stadium.weather;
+  const gameMode = selection.gameMode ?? 'classic_match';
 
-  const [phase, setPhase] = useState<MatchPhase>('KICKOFF');
+  const [phase, setPhase] = useState<MatchPhase>('INTRO');
   const [cameraMode, setCameraMode] = useState<CameraMode>('TV_BROADCAST');
   const [matchMinute, setMatchMinute] = useState<number>(0);
+  const [injuryAddedMin, setInjuryAddedMin] = useState<number>(0);
+  const [introStage, setIntroStage] = useState<number>(1);
+  const [cutawayTag, setCutawayTag] = useState<{ title: string; subtitle: string } | null>(null);
+  const [hasReplaySaved, setHasReplaySaved] = useState<boolean>(false);
   const [shotCharge, setShotCharge] = useState<number>(0);
   const [webglLost, setWebglLost] = useState<boolean>(false);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [manualPaused, setManualPaused] = useState<boolean>(false);
+  const [benchPlayers, setBenchPlayers] = useState<PlayerProfile[]>([]);
+  const [shotStyleToast, setShotStyleToast] = useState<string | null>(null);
   const preSettingsPhaseRef = useRef<MatchPhase>('LIVE');
   const [stats, setStats] = useState<MatchStats>({
     userScore: 0,
@@ -300,6 +378,12 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
     aiTackles: 0,
     userFouls: 0,
     aiFouls: 0,
+    userCorners: 0,
+    aiCorners: 0,
+    userYellowCards: 0,
+    aiYellowCards: 0,
+    userRedCards: 0,
+    aiRedCards: 0,
     userPossessionTicks: 1,
     aiPossessionTicks: 1,
     varChecks: 0,
@@ -318,22 +402,25 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
     scorerName: string;
     number: number;
     celebration: string;
+    commentary: string;
     clubName: string;
     minute: number;
   } | null>(null);
   const [isTouchDevice, setIsTouchDevice] = useState<boolean>(false);
 
   const simRef = useRef({
-    phase: 'KICKOFF' as MatchPhase,
+    phase: 'INTRO' as MatchPhase,
     cameraMode: 'TV_BROADCAST' as CameraMode,
     half: 1 as 1 | 2,
     elapsedHalfSec: 0,
-    phaseTimer: 1.35,
+    phaseTimer: 3.6,
     players: [] as SimPlayer[],
     activeUserId: '',
     lastSwitchPressTime: 0,
     switchCycleIndex: 0,
     referee: { x: 0, z: -12, vx: 0, vz: 0, yaw: 0 },
+    refSignal: 'none' as RefereeSignal,
+    refSignalTimer: 0,
     ball: {
       x: 0,
       y: 0,
@@ -349,6 +436,8 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
       pendingAttackerX: 0,
       pickupCooldown: 0,
       knuckleDip: 0,
+      curveSpin: 0,
+      activeShotStyle: 'normal' as ShotStyle,
     },
     keys: new Set<string>(),
     joystick: { active: false, dx: 0, dz: 0 },
@@ -359,7 +448,21 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
     replayPlaybackIdx: 0,
     replayTimer: 0,
     replayGoalTeam: 'user' as 'user' | 'ai',
+    replaySnapshot: [] as ReplayFrame[],
+    replayGoalOverlaySnapshot: null as {
+      scorerName: string;
+      number: number;
+      celebration: string;
+      commentary: string;
+      clubName: string;
+      minute: number;
+    } | null,
+    replayReturnPhase: 'KICKOFF' as MatchPhase,
+    lastGoalShotStyle: 'normal' as ShotStyle,
     goalScorerId: '' as string,
+    goalTargetX: 48,
+    goalTargetZ: 30,
+    goalHuggerIds: [] as string[],
     goalCelebrationType: 'slide' as 'siuuu' | 'skyward' | 'slide',
     goalCelebrationTime: 0,
     crowdExcitement: 0,
@@ -378,6 +481,12 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
       aiTackles: 0,
       userFouls: 0,
       aiFouls: 0,
+      userCorners: 0,
+      aiCorners: 0,
+      userYellowCards: 0,
+      aiYellowCards: 0,
+      userRedCards: 0,
+      aiRedCards: 0,
       userPossessionTicks: 1,
       aiPossessionTicks: 1,
       varChecks: 0,
@@ -385,7 +494,27 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
     } as MatchStats,
     aiDecisionCooldown: 0.25,
     userMateDecisionCooldown: 0.35,
+    smartSwitchCooldown: 0,
+    userPassKeepControlTimer: 0,
+    shotCamTimer: 0,
+    chantCooldown: 12,
+    stoppageEvents: 0,
+    addedInjuryMin: 0,
+    inInjuryTime: false,
+    injuryTimer: 0,
+    cutawayMode: 'NONE' as CutawayType,
+    cutawayTimer: 0,
+    cutawayActorId: '',
+    pendingSubBoard: null as { inNum: number; outNum: number } | null,
+    pendingMedicalAlert: null as { x: number; z: number } | null,
+    lastPasserProfileId: '' as string,
+    lastPasserTeam: 'user' as 'user' | 'ai',
+    goalsByProfileId: {} as Record<string, number>,
+    assistsByProfileId: {} as Record<string, number>,
+    fullTimeReported: false,
     frameCounter: 0,
+    footstepAccum: 0,
+    skillCycleIdx: 0,
     setPiece: null as SetPieceState | null,
     subQueue: [] as { pitchId: string; benchProfileId: string }[],
     usedSubIds: [] as string[],
@@ -400,11 +529,77 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
       setIsTouchDevice(hasTouch);
       void requestLandscapeOrientation(false);
     }
+    const startAudio = () => {
+      soundFx.startAmbience();
+    };
+    window.addEventListener('pointerdown', startAudio, { once: true });
+    window.addEventListener('keydown', startAudio, { once: true });
+    return () => {
+      window.removeEventListener('pointerdown', startAudio);
+      window.removeEventListener('keydown', startAudio);
+      soundFx.stopAmbience();
+    };
   }, []);
 
   useEffect(() => {
     simRef.current.cameraMode = cameraMode;
   }, [cameraMode]);
+
+  const computeBenchList = useCallback(() => {
+    const sim = simRef.current;
+    const onPitchIds = new Set(
+      sim.players.filter((p) => p.team === 'user').map((p) => p.profileId)
+    );
+    const usedIds = new Set(sim.usedSubIds);
+    return PLAYERS.filter(
+      (pl) =>
+        pl.clubId === selection.userClub &&
+        pl.role !== 'GK' &&
+        !onPitchIds.has(pl.id) &&
+        !usedIds.has(pl.id)
+    );
+  }, [selection.userClub]);
+
+  const handleMakeSubstitution = useCallback(
+    (benchProfileId: string) => {
+      const sim = simRef.current;
+      const benchProfile = PLAYERS.find((p) => p.id === benchProfileId);
+      if (!benchProfile) return;
+      const userOutfield = sim.players.filter(
+        (p) => p.team === 'user' && p.role !== 'GK' && !p.sentOff
+      );
+      if (userOutfield.length === 0) return;
+
+      // Replace lowest stamina non-Ronaldo teammate (or matching role if available)
+      const candidates = [...userOutfield].sort((a, b) => {
+        if (a.profileId === 'ronaldo') return 1;
+        if (b.profileId === 'ronaldo') return -1;
+        const aRoleMatch = a.role === benchProfile.role ? -30 : 0;
+        const bRoleMatch = b.role === benchProfile.role ? -30 : 0;
+        return a.stamina + aRoleMatch - (b.stamina + bRoleMatch);
+      });
+      const outgoing = candidates[0];
+      if (!outgoing) return;
+
+      sim.subQueue.push({ pitchId: outgoing.id, benchProfileId });
+      sim.pendingSubBoard = { inNum: benchProfile.number, outNum: outgoing.number };
+      sim.stoppageEvents += 1;
+      sim.cutawayMode = 'SUB_BOARD';
+      sim.cutawayTimer = 2.6;
+      setCutawayTag({
+        title: `4TH OFFICIAL SUB BOARD • IN #${benchProfile.number} / OUT #${outgoing.number}`,
+        subtitle: `${benchProfile.shortName} replaces ${outgoing.shortName}`,
+      });
+      setBenchPlayers((prev) => prev.filter((p) => p.id !== benchProfileId));
+      setBannerText({
+        title: 'SUBSTITUTION',
+        subtitle: `IN #${benchProfile.number} ${benchProfile.shortName} · OUT #${outgoing.number} ${outgoing.shortName}`,
+        tone: 'blue',
+      });
+      window.setTimeout(() => setBannerText(null), 2200);
+    },
+    []
+  );
 
   const showTouchControls =
     settings.touchControlsMode !== 'off' &&
@@ -497,26 +692,123 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
       sim.ball.ownerId = null;
       sim.ball.pendingOffsideReceiverId = null;
       sim.ball.pickupCooldown = 0.2;
+      sim.userPassKeepControlTimer = 0;
 
       const starter =
+        (gameMode === 'ronaldo_superstar' || gameMode === 'free_kick_challenge'
+          ? sim.players.find((p) => p.team === 'user' && p.profileId === 'ronaldo')
+          : undefined) ??
         sim.players.find((p) => p.team === 'user' && p.profileId === selection.captainId) ??
         sim.players.find((p) => p.team === 'user' && p.profileId === 'ronaldo') ??
         userPlayers[userPlayers.length - 1];
       sim.activeUserId = starter.id;
       sim.switchCycleIndex = 0;
+
+      if (gameMode === 'ronaldo_superstar' && kickoffTeam === 'user') {
+        const r7 = sim.players.find((p) => p.team === 'user' && p.profileId === 'ronaldo');
+        if (r7) {
+          r7.x = -1.2;
+          r7.z = 0;
+          sim.activeUserId = r7.id;
+        }
+      }
+      setBenchPlayers(computeBenchList());
     },
-    [aiClubId, selection.captainId, selection.formation, selection.userClub]
+    [aiClubId, computeBenchList, gameMode, selection.captainId, selection.formation, selection.userClub]
   );
+
+  const setupAttackingFreeKick = useCallback(() => {
+    const sim = simRef.current;
+    const spotX = PITCH_HALF_X - (19 + Math.random() * 8.5);
+    const spotZ = (Math.random() - 0.5) * 18;
+    const taker =
+      sim.players.find((p) => p.team === 'user' && p.profileId === 'ronaldo') ??
+      sim.players.find((p) => p.team === 'user' && p.role === 'FWD') ??
+      sim.players[0];
+    if (!taker) return;
+    sim.activeUserId = taker.id;
+    const goalX = PITCH_HALF_X;
+    const aimYaw = Math.atan2(goalX - spotX, -spotZ);
+    taker.x = spotX - Math.sin(aimYaw) * 1.15;
+    taker.z = spotZ - Math.cos(aimYaw) * 1.15;
+    taker.vx = 0;
+    taker.vz = 0;
+    taker.yaw = aimYaw;
+    taker.targetYaw = aimYaw;
+
+    sim.ball.ownerId = null;
+    sim.ball.x = spotX;
+    sim.ball.z = spotZ;
+    sim.ball.y = 0;
+    sim.ball.vx = 0;
+    sim.ball.vy = 0;
+    sim.ball.vz = 0;
+    sim.ball.curveSpin = 0;
+    sim.ball.knuckleDip = 0;
+
+    const defenders = sim.players.filter((p) => p.team === 'ai' && p.role !== 'GK' && !p.sentOff);
+    defenders.forEach((d, idx) => {
+      if (idx < 3) {
+        const wallDist = Math.min(9.15, distXZ(spotX, spotZ, goalX, 0) * 0.45);
+        d.x = spotX + Math.sin(aimYaw) * wallDist + (idx - 1) * 0.35;
+        d.z = spotZ + Math.cos(aimYaw) * wallDist + (idx - 1) * 0.85;
+      } else {
+        d.x = PITCH_HALF_X - 11;
+        d.z = (idx - 4) * 5;
+      }
+      d.vx = 0;
+      d.vz = 0;
+      d.yaw = wrapPi(aimYaw + Math.PI);
+    });
+
+    const oppGk = sim.players.find((p) => p.team === 'ai' && p.role === 'GK');
+    if (oppGk) {
+      oppGk.x = PITCH_HALF_X - 1.25;
+      oppGk.z = clamp(-spotZ * 0.14, -1.6, 1.6);
+      oppGk.vx = 0;
+      oppGk.vz = 0;
+    }
+
+    sim.setPiece = {
+      type: 'FREE_KICK',
+      team: 'user',
+      takerId: taker.id,
+      spotX,
+      spotZ,
+      aiTimer: 1.5,
+    };
+    sim.phase = 'SET_PIECE';
+    setPhase('SET_PIECE');
+    setBannerText({
+      title: 'RONALDO FREE KICK CHALLENGE',
+      subtitle: 'Hold Shoot 70%+ for Knuckleball · Tap for Curler',
+      tone: 'gold',
+    });
+  }, []);
 
   const initNewMatch = useCallback(() => {
     const sim = simRef.current;
     sim.half = 1;
     sim.elapsedHalfSec = 0;
-    sim.phase = 'KICKOFF';
-    sim.phaseTimer = 1.35;
     sim.replayBuffer = [];
+    sim.replaySnapshot = [];
+    sim.replayGoalOverlaySnapshot = null;
     sim.varCtx = null;
-    sim.crowdExcitement = 0;
+    sim.crowdExcitement = 0.25;
+    sim.usedSubIds = [];
+    sim.subQueue = [];
+    sim.pendingSubBoard = null;
+    sim.refSignal = 'none';
+    sim.refSignalTimer = 0;
+    sim.stoppageEvents = 0;
+    sim.addedInjuryMin = 0;
+    sim.inInjuryTime = false;
+    sim.injuryTimer = 0;
+    sim.cutawayMode = 'NONE';
+    sim.cutawayTimer = 0;
+    sim.goalsByProfileId = {};
+    sim.assistsByProfileId = {};
+    sim.fullTimeReported = false;
     sim.stats = {
       userScore: 0,
       aiScore: 0,
@@ -530,6 +822,12 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
       aiTackles: 0,
       userFouls: 0,
       aiFouls: 0,
+      userCorners: 0,
+      aiCorners: 0,
+      userYellowCards: 0,
+      aiYellowCards: 0,
+      userRedCards: 0,
+      aiRedCards: 0,
       userPossessionTicks: 1,
       aiPossessionTicks: 1,
       varChecks: 0,
@@ -538,37 +836,64 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
     resetPositions('user');
     setStats({ ...sim.stats });
     setMatchMinute(0);
-    setPhase('KICKOFF');
+    setInjuryAddedMin(0);
+    setHasReplaySaved(false);
+    setCutawayTag(null);
     setManualPaused(false);
     setSettingsOpen(false);
     setVarUi(null);
     setGoalScorerOverlay(null);
+    setShotStyleToast(null);
     setBannerText(null);
-    soundFx.playWhistle(true);
-  }, [resetPositions]);
+
+    if (gameMode === 'free_kick_challenge') {
+      setupAttackingFreeKick();
+    } else {
+      sim.phase = 'INTRO';
+      sim.phaseTimer = 8.0;
+      setIntroStage(1);
+      setPhase('INTRO');
+      soundFx.startAmbience();
+    }
+  }, [gameMode, resetPositions, setupAttackingFreeKick]);
+
+  const handleWatchInstantReplay = useCallback(() => {
+    const sim = simRef.current;
+    if (sim.replaySnapshot.length < 15) return;
+    sim.replayReturnPhase = sim.phase === 'FULLTIME' ? 'FULLTIME' : sim.phase === 'PAUSED' ? 'LIVE' : sim.phase;
+    sim.replayBuffer = sim.replaySnapshot;
+    sim.replayPlaybackIdx = Math.max(0, sim.replaySnapshot.length - 92);
+    sim.replayTimer = 4.2;
+    sim.goalCelebrationTime = 0;
+    if (sim.replayGoalOverlaySnapshot) {
+      setGoalScorerOverlay(sim.replayGoalOverlaySnapshot);
+    }
+    setSettingsOpen(false);
+    setManualPaused(false);
+    sim.phase = 'GOAL_REPLAY';
+    setPhase('GOAL_REPLAY');
+  }, []);
 
   useEffect(() => {
     initNewMatch();
   }, [initNewMatch]);
 
-  // STRICT MANUAL PLAYER SWITCHING — ONLY called when user presses PLAYER SWITCH button or Q key
+  // PLAYER SWITCHING — cycles cleanly to the next suitable nearby teammate
   const handleManualPlayerSwitch = useCallback(() => {
     const sim = simRef.current;
-    const outfield = sim.players.filter((p) => p.team === 'user' && p.role !== 'GK');
+    const outfield = sim.players.filter((p) => p.team === 'user' && p.role !== 'GK' && !p.sentOff);
     if (outfield.length === 0) return;
 
     const now = performance.now();
-    // Rank candidates by suitability:
-    // 1. User teammate currently carrying the ball (if not already controlled)
-    // 2. Proximity to the ball
     const candidates = [...outfield].sort((a, b) => {
       const aHasBall = sim.ball.ownerId === a.id ? -1000 : 0;
       const bHasBall = sim.ball.ownerId === b.id ? -1000 : 0;
       if (aHasBall !== bHasBall) return aHasBall - bHasBall;
-      return distXZ(a.x, a.z, sim.ball.x, sim.ball.z) - distXZ(b.x, b.z, sim.ball.x, sim.ball.z);
+      const aSuit = distXZ(a.x, a.z, sim.ball.x, sim.ball.z) + (a.x < sim.ball.x ? -1.4 : 0);
+      const bSuit = distXZ(b.x, b.z, sim.ball.x, sim.ball.z) + (b.x < sim.ball.x ? -1.4 : 0);
+      return aSuit - bSuit;
     });
 
-    // Exclude currently active player so every press ALWAYS switches to another suitable teammate
     const others = candidates.filter((p) => p.id !== sim.activeUserId);
     if (others.length === 0) return;
 
@@ -581,6 +906,8 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
 
     const chosen = others[sim.switchCycleIndex] ?? others[0];
     sim.activeUserId = chosen.id;
+    sim.userPassKeepControlTimer = 0;
+    sim.smartSwitchCooldown = 0.65;
     sim.shootCharging = false;
     sim.shootChargeVal = 0;
     setShotCharge(0);
@@ -605,7 +932,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
       const ang = Math.atan2(mate.x - actor.x, mate.z - actor.z);
       let diff = Math.abs(ang - aimYaw);
       if (diff > Math.PI) diff = Math.PI * 2 - diff;
-      const score = (Math.PI - diff) * 14 - d * 0.24 + (mate.role === 'GK' ? -12 : 3);
+      const score = (Math.PI - diff) * 14 - d * 0.22 + (mate.role === 'GK' ? -12 : 3);
       if (score > bestScore) {
         bestScore = score;
         bestTarget = mate;
@@ -637,7 +964,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
     const tx = bestTarget ? bestTarget.x + bestTarget.vx * 0.28 : actor.x + aimX * 18;
     const tz = bestTarget ? bestTarget.z + bestTarget.vz * 0.28 : actor.z + aimZ * 18;
     const passDist = distXZ(actor.x, actor.z, tx, tz);
-    const speed = clamp(16 + passDist * 0.68, 17, 32);
+    const speed = clamp(17 + passDist * 0.66, 18, 34);
     const dirX = (tx - actor.x) / Math.max(0.1, passDist);
     const dirZ = (tz - actor.z) / Math.max(0.1, passDist);
 
@@ -645,18 +972,28 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
     actor.targetYaw = actor.yaw;
     actor.kickTimer = 0.32;
     actor.lastKickWasPass = true;
+    actor.interaction = 'glance_pass';
+    actor.interactionTimer = 0.38;
 
     sim.ball.ownerId = null;
     sim.ball.pickupCooldown = 0.18;
     sim.ball.vx = dirX * speed;
     sim.ball.vz = dirZ * speed;
-    sim.ball.vy = passDist > 24 ? 5.2 : 1.1;
+    sim.ball.vy = passDist > 26 ? 5.8 : 1.1;
+    sim.ball.curveSpin = 0;
+    sim.ball.knuckleDip = 0;
+    sim.ball.activeShotStyle = 'normal';
     sim.ball.lastTouchTeam = actor.team;
     sim.ball.lastTouchPlayerId = actor.id;
+    sim.lastPasserProfileId = actor.profileId;
+    sim.lastPasserTeam = actor.team;
 
-    // IMPORTANT: Never auto-switch activeUserId on pass! Player keeps controlling their selected footballer.
     if (actor.team === 'user') {
       sim.stats.userPasses += 1;
+      if (actor.id === sim.activeUserId) {
+        // Maintain control on active user (especially Ronaldo) after passing during user possession
+        sim.userPassKeepControlTimer = actor.profileId === 'ronaldo' ? 4.0 : 2.2;
+      }
     } else {
       sim.stats.aiPasses += 1;
     }
@@ -664,130 +1001,288 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
     soundFx.playKick(0.45);
   }, []);
 
-  const executeShoot = useCallback((actor: SimPlayer, power: number, aimDz: number) => {
-    const sim = simRef.current;
-    if (sim.ball.ownerId !== actor.id) return;
-
-    const isRonaldo = actor.profileId === 'ronaldo';
-    const targetGoalX = actor.team === 'user' ? PITCH_HALF_X + 1.2 : -PITCH_HALF_X - 1.2;
-    const aimOffset = clamp(aimDz, -1, 1) * (GOAL_HALF_W - 0.32);
-    const jitter = (Math.random() - 0.5) * (1 - actor.sho / 118) * (isRonaldo ? 2.1 : 3.3);
-    const targetZ = clamp(aimOffset + jitter, -GOAL_HALF_W - 1.0, GOAL_HALF_W + 1.0);
-
-    const dx = targetGoalX - actor.x;
-    const dz = targetZ - actor.z;
-    const d = Math.hypot(dx, dz);
-    const speed = (isRonaldo ? 27.5 : 24) + power * (isRonaldo ? 18.5 : 17) + (actor.sho - 75) * 0.16;
-
-    actor.yaw = Math.atan2(dx, dz);
-    actor.targetYaw = actor.yaw;
-    actor.kickTimer = 0.36;
-    actor.lastKickWasPass = false;
-
-    sim.ball.ownerId = null;
-    sim.ball.pickupCooldown = 0.22;
-    sim.ball.pendingOffsideReceiverId = null;
-    sim.ball.vx = (dx / d) * speed;
-    sim.ball.vz = (dz / d) * speed;
-    sim.ball.vy = (isRonaldo ? 3.2 : 2.6) + power * 4.5;
-    sim.ball.knuckleDip = isRonaldo && power > 0.65 ? 9.5 * power : 0;
-    sim.ball.lastTouchTeam = actor.team;
-    sim.ball.lastTouchPlayerId = actor.id;
-
-    if (actor.team === 'user') {
-      sim.stats.userShots += 1;
-      if (Math.abs(targetZ) <= GOAL_HALF_W) sim.stats.userOnTarget += 1;
-    } else {
-      sim.stats.aiShots += 1;
-      if (Math.abs(targetZ) <= GOAL_HALF_W) sim.stats.aiOnTarget += 1;
-    }
-
-    const oppGk = sim.players.find((p) => p.team !== actor.team && p.role === 'GK');
-    if (oppGk && d < 32 && Math.abs(targetZ) <= GOAL_HALF_W + 1) {
-      oppGk.diveDir = targetZ > oppGk.z ? 1 : -1;
-      oppGk.diveTimer = 0.48;
-    }
-
-    soundFx.playKick(0.7 + power * 0.3);
+  const triggerSignatureToast = useCallback((label: string) => {
+    setShotStyleToast(label);
+    window.setTimeout(() => {
+      setShotStyleToast((cur) => (cur === label ? null : cur));
+    }, 1500);
   }, []);
 
-  const executeHeader = useCallback((actor: SimPlayer, isShot: boolean, aimDz: number) => {
-    const sim = simRef.current;
-    if (actor.headerTimer > 0 || actor.stunTimer > 0) return false;
-    const dBall = distXZ(actor.x, actor.z, sim.ball.x, sim.ball.z);
-    if (sim.ball.ownerId || sim.ball.y < 0.78 || sim.ball.y > 2.85 || dBall > 2.6) {
-      return false;
-    }
+  const executeShoot = useCallback(
+    (actor: SimPlayer, power: number, aimDz: number, isSetPiece = false) => {
+      const sim = simRef.current;
+      const dToLooseBall = distXZ(actor.x, actor.z, sim.ball.x, sim.ball.z);
+      const isAerialVolley =
+        !sim.ball.ownerId && sim.ball.y >= 0.28 && sim.ball.y <= 1.95 && dToLooseBall < 2.65;
+      if (sim.ball.ownerId !== actor.id && !isAerialVolley) return false;
 
-    const isRonaldo = actor.profileId === 'ronaldo';
-    actor.headerTimer = 0.46;
-    sim.ball.ownerId = null;
-    sim.ball.pickupCooldown = 0.24;
-    sim.ball.pendingOffsideReceiverId = null;
-    sim.ball.knuckleDip = 0;
-    sim.ball.lastTouchTeam = actor.team;
-    sim.ball.lastTouchPlayerId = actor.id;
+      const isRonaldo = actor.profileId === 'ronaldo';
+      const targetGoalX = actor.team === 'user' ? PITCH_HALF_X + 1.2 : -PITCH_HALF_X - 1.2;
+      const aimOffset = clamp(aimDz, -1, 1) * (GOAL_HALF_W - 0.32);
+      const jitter = (Math.random() - 0.5) * (1 - actor.sho / 122) * (isRonaldo ? 1.8 : 3.0);
+      const targetZ = clamp(aimOffset + jitter, -GOAL_HALF_W - 0.9, GOAL_HALF_W + 0.9);
 
-    if (isShot) {
-      const targetGoalX = actor.team === 'user' ? PITCH_HALF_X + 1.0 : -PITCH_HALF_X - 1.0;
-      const targetZ = clamp(aimDz * (GOAL_HALF_W - 0.4), -GOAL_HALF_W + 0.3, GOAL_HALF_W - 0.3);
       const dx = targetGoalX - actor.x;
       const dz = targetZ - actor.z;
-      const d = Math.max(0.1, Math.hypot(dx, dz));
-      const spd = isRonaldo ? 26.5 : 22;
+      const d = Math.hypot(dx, dz);
+      const inBox = Math.abs(dx) < 17.5 && Math.abs(actor.z) < 18.5;
+      const recentSkill = performance.now() - actor.lastSkillTime < 1200;
+
+      // Determine Signature Shot Style
+      let style: ShotStyle = 'normal';
+      let shotVy = (isRonaldo ? 3.2 : 2.6) + power * 4.4;
+      let speed = (isRonaldo ? 28.0 : 24.5) + power * (isRonaldo ? 19.0 : 17.0) + (actor.sho - 75) * 0.16;
+      let knuckleDip = 0;
+      let curveSpin = 0;
+
+      if (isSetPiece && sim.setPiece?.type === 'FREE_KICK') {
+        if (power >= 0.68) {
+          style = 'knuckle';
+          knuckleDip = 11.4 * power;
+          shotVy = 6.2 + power * 2.2;
+          speed += 3.5;
+          if (actor.team === 'user') triggerSignatureToast('KNUCKLEBALL FREE KICK!');
+        } else {
+          style = 'curve';
+          curveSpin = aimDz >= 0 ? -10.2 : 10.2;
+          shotVy = 5.4 + power * 2.4;
+          if (actor.team === 'user') triggerSignatureToast('CURVED FREE KICK!');
+        }
+      } else if ((isAerialVolley && sim.ball.y >= 0.72) || (recentSkill && inBox)) {
+        style = Math.abs(actor.z) < 8 ? 'bicycle' : 'scissor';
+        shotVy = 4.6 + power * 2.2;
+        speed += 4.2;
+        if (actor.team === 'user') {
+          triggerSignatureToast(style === 'bicycle' ? 'BICYCLE KICK!' : 'ACROBATIC SCISSOR FINISH!');
+        }
+      } else if (isAerialVolley) {
+        style = 'volley';
+        shotVy = 3.1 + power * 2.8;
+        speed += 3.4;
+        if (actor.team === 'user') triggerSignatureToast('FIRST-TIME VOLLEY!');
+      } else if (inBox && power < 0.44 && !isSetPiece) {
+        style = 'chip';
+        speed = clamp(16.5 + d * 0.48, 16, 23.5);
+        shotVy = 8.9 + (d / 16) * 1.4;
+        if (actor.team === 'user') triggerSignatureToast('CHIP SHOT!');
+      } else if (d > 20.5 && power >= 0.62) {
+        style = isRonaldo ? 'knuckle' : 'power';
+        knuckleDip = isRonaldo ? 10.2 * power : 5.5 * power;
+        speed += 3.8;
+        if (actor.team === 'user') {
+          triggerSignatureToast(isRonaldo ? 'POWER KNUCKLEBALL!' : 'LONG-RANGE ROCKET!');
+        }
+      }
+
       actor.yaw = Math.atan2(dx, dz);
       actor.targetYaw = actor.yaw;
-      sim.ball.vx = (dx / d) * spd;
-      sim.ball.vz = (dz / d) * spd;
-      sim.ball.vy = -1.4;
+      actor.kickTimer = style === 'bicycle' || style === 'scissor' ? 0.56 : 0.38;
+      actor.shotStyle = style;
+      actor.lastKickWasPass = false;
+
+      sim.ball.ownerId = null;
+      sim.ball.pickupCooldown = 0.24;
+      sim.ball.pendingOffsideReceiverId = null;
+      sim.ball.vx = (dx / d) * speed;
+      sim.ball.vz = (dz / d) * speed;
+      sim.ball.vy = shotVy;
+      sim.ball.knuckleDip = knuckleDip;
+      sim.ball.curveSpin = curveSpin;
+      sim.ball.activeShotStyle = style;
+      sim.ball.lastTouchTeam = actor.team;
+      sim.ball.lastTouchPlayerId = actor.id;
+
       if (actor.team === 'user') {
         sim.stats.userShots += 1;
-        sim.stats.userOnTarget += 1;
+        if (Math.abs(targetZ) <= GOAL_HALF_W) sim.stats.userOnTarget += 1;
       } else {
         sim.stats.aiShots += 1;
-        sim.stats.aiOnTarget += 1;
+        if (Math.abs(targetZ) <= GOAL_HALF_W) sim.stats.aiOnTarget += 1;
       }
-      const oppGk = sim.players.find((p) => p.team !== actor.team && p.role === 'GK');
-      if (oppGk && d < 28) {
-        oppGk.diveDir = targetZ > oppGk.z ? 1 : -1;
-        oppGk.diveTimer = 0.48;
-      }
-    } else {
-      const dirX = actor.team === 'user' ? 1 : -1;
-      const dirZ = clamp(aimDz, -0.7, 0.7);
-      const n = Math.hypot(dirX, dirZ);
-      sim.ball.vx = (dirX / n) * 19;
-      sim.ball.vz = (dirZ / n) * 19;
-      sim.ball.vy = 1.6;
-      if (actor.team === 'user') sim.stats.userPasses += 1;
-      else sim.stats.aiPasses += 1;
-    }
 
-    soundFx.playHeaderThud();
-    return true;
-  }, []);
+      const oppGk = sim.players.find((p) => p.team !== actor.team && p.role === 'GK');
+      if (oppGk && d < 32 && Math.abs(targetZ) <= GOAL_HALF_W + 1.2) {
+        oppGk.diveDir = targetZ > oppGk.z ? 1 : -1;
+        oppGk.diveTimer = 0.56;
+      }
+
+      sim.shotCamTimer = 0.72;
+      soundFx.playKick(0.72 + power * 0.28);
+      return true;
+    },
+    [triggerSignatureToast]
+  );
+
+  const executeHeader = useCallback(
+    (actor: SimPlayer, isShot: boolean, aimDz: number) => {
+      const sim = simRef.current;
+      if (actor.headerTimer > 0 || actor.stunTimer > 0) return false;
+      const dBall = distXZ(actor.x, actor.z, sim.ball.x, sim.ball.z);
+      if (sim.ball.ownerId || sim.ball.y < 0.78 || sim.ball.y > 2.85 || dBall > 2.75) {
+        return false;
+      }
+
+      const isRonaldo = actor.profileId === 'ronaldo';
+      actor.headerTimer = 0.48;
+      sim.ball.ownerId = null;
+      sim.ball.pickupCooldown = 0.24;
+      sim.ball.pendingOffsideReceiverId = null;
+      sim.ball.knuckleDip = 0;
+      sim.ball.curveSpin = 0;
+      sim.ball.activeShotStyle = 'normal';
+      sim.ball.lastTouchTeam = actor.team;
+      sim.ball.lastTouchPlayerId = actor.id;
+
+      if (isShot) {
+        const targetGoalX = actor.team === 'user' ? PITCH_HALF_X + 1.0 : -PITCH_HALF_X - 1.0;
+        const targetZ = clamp(aimDz * (GOAL_HALF_W - 0.4), -GOAL_HALF_W + 0.3, GOAL_HALF_W - 0.3);
+        const dx = targetGoalX - actor.x;
+        const dz = targetZ - actor.z;
+        const d = Math.max(0.1, Math.hypot(dx, dz));
+        const spd = isRonaldo ? 27.5 : 22.5;
+        actor.yaw = Math.atan2(dx, dz);
+        actor.targetYaw = actor.yaw;
+        sim.ball.vx = (dx / d) * spd;
+        sim.ball.vz = (dz / d) * spd;
+        sim.ball.vy = -1.2;
+        if (actor.team === 'user') {
+          sim.stats.userShots += 1;
+          sim.stats.userOnTarget += 1;
+          if (isRonaldo) triggerSignatureToast('TOWERING HEADER!');
+        } else {
+          sim.stats.aiShots += 1;
+          sim.stats.aiOnTarget += 1;
+        }
+        const oppGk = sim.players.find((p) => p.team !== actor.team && p.role === 'GK');
+        if (oppGk && d < 28) {
+          oppGk.diveDir = targetZ > oppGk.z ? 1 : -1;
+          oppGk.diveTimer = 0.5;
+        }
+      } else {
+        const dirX = actor.team === 'user' ? 1 : -1;
+        const dirZ = clamp(aimDz, -0.7, 0.7);
+        const n = Math.hypot(dirX, dirZ);
+        sim.ball.vx = (dirX / n) * 19.5;
+        sim.ball.vz = (dirZ / n) * 19.5;
+        sim.ball.vy = 1.6;
+        if (actor.team === 'user') sim.stats.userPasses += 1;
+        else sim.stats.aiPasses += 1;
+      }
+
+      soundFx.playHeaderThud();
+      return true;
+    },
+    [triggerSignatureToast]
+  );
 
   const executeTackle = useCallback(
     (actor: SimPlayer) => {
       const sim = simRef.current;
-      if (actor.tackleTimer > 0 || actor.stunTimer > 0) return;
-      actor.tackleTimer = 0.34;
-      const lungeSpeed = stadium.weather === 'rain_night' ? 14.5 : 12.2;
+      if (actor.tackleTimer > 0 || actor.stunTimer > 0 || actor.sentOff) return;
+      const distToBall = distXZ(actor.x, actor.z, sim.ball.x, sim.ball.z);
+      const isSprinting =
+        actor.id === sim.activeUserId && (sim.keys.has('ShiftLeft') || sim.touchSprint);
+      const standing = distToBall < 1.85 && !isSprinting;
+      actor.standingTackle = standing;
+      actor.tackleTimer = standing ? 0.24 : 0.36;
+      const lungeSpeed = standing ? 8.2 : activeWeather === 'rain_night' ? 14.8 : 12.4;
       actor.vx = Math.sin(actor.yaw) * lungeSpeed;
       actor.vz = Math.cos(actor.yaw) * lungeSpeed;
       if (actor.team === 'user') sim.stats.userTackles += 1;
       else sim.stats.aiTackles += 1;
-      soundFx.playKick(0.32);
+      if (standing) {
+        soundFx.playKick(0.3);
+      } else {
+        soundFx.playTackleScrape();
+      }
     },
-    [stadium.weather]
+    [activeWeather]
   );
 
-  const executeSkillMove = useCallback((actor: SimPlayer) => {
-    if (actor.skillTimer > 0 || actor.stamina < 14) return;
-    actor.skillTimer = 0.42;
-    actor.stamina = Math.max(0, actor.stamina - 14);
-    soundFx.playClick();
-  }, []);
+  const executeSkillMove = useCallback(
+    (actor: SimPlayer) => {
+      const sim = simRef.current;
+      if (actor.skillTimer > 0 || actor.stamina < 8 || actor.sentOff) return;
+
+      const fwdX = Math.sin(actor.yaw);
+      const fwdZ = Math.cos(actor.yaw);
+      const rightX = Math.cos(actor.yaw);
+      const rightZ = -Math.sin(actor.yaw);
+
+      let inX =
+        (sim.keys.has('KeyD') || sim.keys.has('ArrowRight') ? 1 : 0) -
+        (sim.keys.has('KeyA') || sim.keys.has('ArrowLeft') ? 1 : 0);
+      let inZ =
+        (sim.keys.has('KeyS') || sim.keys.has('ArrowDown') ? 1 : 0) -
+        (sim.keys.has('KeyW') || sim.keys.has('ArrowUp') ? 1 : 0);
+      if (sim.joystick.active) {
+        inX = sim.joystick.dx;
+        inZ = sim.joystick.dz;
+      }
+
+      const fwdDot = inX * fwdX + inZ * fwdZ;
+      const latDot = inX * rightX + inZ * rightZ;
+      const isSprinting =
+        actor.id === sim.activeUserId && (sim.keys.has('ShiftLeft') || sim.touchSprint);
+
+      const closeOpp = sim.players.find(
+        (o) => o.team !== actor.team && !o.sentOff && distXZ(actor.x, actor.z, o.x, o.z) < 3.4
+      );
+
+      let chosenStyle: SkillStyle;
+      if (closeOpp && actor.profileId === 'ronaldo' && Math.abs(latDot) > 0.35) {
+        chosenStyle = 'ronaldo_chop';
+      } else if (closeOpp && actor.profileId === 'messi' && isSprinting) {
+        chosenStyle = 'elastico';
+      } else if (Math.abs(latDot) > 0.45) {
+        chosenStyle = isSprinting ? 'ronaldo_chop' : 'ball_roll';
+      } else if (fwdDot < -0.35) {
+        chosenStyle = closeOpp ? 'heel_flick' : 'drag_back';
+      } else if (closeOpp) {
+        const pressureSkills: SkillStyle[] = [
+          'double_stepover',
+          'elastico',
+          'ronaldo_chop',
+          'heel_flick',
+          'nutmeg',
+        ];
+        sim.skillCycleIdx = (sim.skillCycleIdx + 1) % pressureSkills.length;
+        chosenStyle = pressureSkills[sim.skillCycleIdx];
+      } else {
+        const flowSkills: SkillStyle[] = ['stepover', 'double_stepover', 'ball_roll', 'body_feint'];
+        sim.skillCycleIdx = (sim.skillCycleIdx + 1) % flowSkills.length;
+        chosenStyle = flowSkills[sim.skillCycleIdx];
+      }
+
+      actor.skillStyle = chosenStyle;
+      const dur =
+        chosenStyle === 'double_stepover'
+          ? 0.52
+          : chosenStyle === 'ronaldo_chop' || chosenStyle === 'elastico'
+          ? 0.42
+          : 0.46;
+      actor.skillDuration = dur;
+      actor.skillTimer = dur;
+      actor.lastSkillTime = performance.now();
+      actor.stamina = Math.max(0, actor.stamina - 8);
+      if (actor.team === 'user') {
+        const labelMap: Record<SkillStyle, string> = {
+          stepover: 'STEPOVER!',
+          double_stepover: 'DOUBLE STEPOVER!',
+          ronaldo_chop: 'RONALDO CHOP!',
+          ball_roll: 'BALL ROLL!',
+          drag_back: 'DRAG BACK!',
+          body_feint: 'BODY FEINT!',
+          elastico: 'ELASTICO!',
+          heel_flick: 'HEEL FLICK!',
+          nutmeg: 'NUTMEG FLICK!',
+        };
+        triggerSignatureToast(labelMap[chosenStyle]);
+      }
+      soundFx.playClick();
+    },
+    [triggerSignatureToast]
+  );
 
   // Keyboard Controls
   useEffect(() => {
@@ -804,9 +1299,15 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
       if (code === 'KeyC') {
         setCameraMode((prev) =>
           prev === 'TV_BROADCAST'
-            ? 'TELE_WIDE'
-            : prev === 'TELE_WIDE'
             ? 'SIDELINE_LOW'
+            : prev === 'SIDELINE_LOW'
+            ? 'TACTICAL_OVERHEAD'
+            : prev === 'TACTICAL_OVERHEAD'
+            ? 'CLOSE_UP'
+            : prev === 'CLOSE_UP'
+            ? 'GOAL_AREA'
+            : prev === 'GOAL_AREA'
+            ? 'BEHIND_PLAYER'
             : 'TV_BROADCAST'
         );
         soundFx.playClick();
@@ -867,7 +1368,10 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
         if (hasBall) {
           sim.shootCharging = true;
           sim.shootChargeVal = 0.28;
-        } else if (!executeHeader(activePlayer, true, dz)) {
+        } else if (
+          !executeShoot(activePlayer, 0.85, dz) &&
+          !executeHeader(activePlayer, true, dz)
+        ) {
           executeTackle(activePlayer);
         }
       }
@@ -884,7 +1388,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
               (sim.keys.has('KeyS') || sim.keys.has('ArrowDown') ? 1 : 0) -
               (sim.keys.has('KeyW') || sim.keys.has('ArrowUp') ? 1 : 0);
             sim.ball.ownerId = taker.id;
-            executeShoot(taker, clamp(sim.shootChargeVal, 0.55, 1.0), dz);
+            executeShoot(taker, clamp(sim.shootChargeVal, 0.35, 1.0), dz, true);
             sim.setPiece = null;
             sim.phase = 'LIVE';
             setPhase('LIVE');
@@ -892,7 +1396,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
           }
         } else {
           const activePlayer = sim.players.find((p) => p.id === sim.activeUserId);
-          if (activePlayer && sim.ball.ownerId === activePlayer.id) {
+          if (activePlayer) {
             const dz =
               (sim.keys.has('KeyS') || sim.keys.has('ArrowDown') ? 1 : 0) -
               (sim.keys.has('KeyW') || sim.keys.has('ArrowUp') ? 1 : 0);
@@ -940,7 +1444,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
       container,
       scene,
       camera,
-      stadium.weather,
+      activeWeather,
       settings.graphicsQuality
     );
     const maxAnisotropy = renderer.capabilities.getMaxAnisotropy();
@@ -950,7 +1454,8 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
       stadium,
       maxAnisotropy,
       isSoftwareGl,
-      settings.graphicsQuality
+      settings.graphicsQuality,
+      activeWeather
     );
     const ballRig: BallRig = createMatchBall(maxAnisotropy);
     scene.add(ballRig.group);
@@ -1123,7 +1628,26 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
       }
       setStats({ ...sim.stats });
 
+      sim.goalsByProfileId[scorer.profileId] = (sim.goalsByProfileId[scorer.profileId] ?? 0) + 1;
+      if (
+        sim.lastPasserProfileId &&
+        sim.lastPasserProfileId !== scorer.profileId &&
+        sim.lastPasserTeam === scoringTeam
+      ) {
+        sim.assistsByProfileId[sim.lastPasserProfileId] =
+          (sim.assistsByProfileId[sim.lastPasserProfileId] ?? 0) + 1;
+      }
+      sim.stoppageEvents += 1;
+
       sim.goalScorerId = scorer.id;
+      sim.lastGoalShotStyle = sim.ball.activeShotStyle;
+      sim.goalTargetX = scoringTeam === 'user' ? PITCH_HALF_X - 2.4 : -PITCH_HALF_X + 2.4;
+      sim.goalTargetZ = scorer.z >= 0 ? PITCH_HALF_Z - 2.4 : -PITCH_HALF_Z + 2.4;
+      sim.goalHuggerIds = sim.players
+        .filter((p) => p.team === scoringTeam && p.id !== scorer.id && p.role !== 'GK' && !p.sentOff)
+        .sort((a, b) => distXZ(a.x, a.z, scorer.x, scorer.z) - distXZ(b.x, b.z, scorer.x, scorer.z))
+        .slice(0, 3)
+        .map((p) => p.id);
       sim.goalCelebrationType =
         scorer.profileId === 'ronaldo'
           ? 'siuuu'
@@ -1134,35 +1658,49 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
       sim.crowdExcitement = 1.0;
 
       const scoringClub = scoringTeam === 'user' ? userClub : aiClub;
-      setGoalScorerOverlay({
+      const commentary =
+        scorer.profileId === 'ronaldo' && Math.random() < 0.55
+          ? 'RONALDOOOOO! SIUUUUUU!'
+          : GOAL_COMMENTARY_LINES[Math.floor(Math.random() * GOAL_COMMENTARY_LINES.length)];
+      const overlayObj = {
         scorerName: scorer.name,
         number: scorer.number,
         celebration: scorer.signatureCelebration,
-        clubName: scoringClub.name,
+        commentary,
+        clubName: scoringTeam === 'user' ? scoringClub.name : aiDisplayName,
         minute,
-      });
+      };
+      setGoalScorerOverlay(overlayObj);
+      sim.replaySnapshot = sim.replayBuffer.map((f) => ({
+        ballX: f.ballX,
+        ballY: f.ballY,
+        ballZ: f.ballZ,
+        players: f.players.map((pl) => ({ ...pl })),
+      }));
+      sim.replayGoalOverlaySnapshot = overlayObj;
+      sim.replayReturnPhase = 'KICKOFF';
+      setHasReplaySaved(sim.replaySnapshot.length > 15);
+
       setBannerText({
-        title: scorer.profileId === 'ronaldo' ? 'GOAL! CRISTIANO RONALDO • SIUUU!' : `GOAL! ${scorer.shortName.toUpperCase()}`,
-        subtitle: `${scorer.signatureCelebration} • ${minute}'`,
+        title: GOAL_BANNER_PRIMARY,
+        subtitle: `${GOAL_BANNER_SECONDARY} · #${scorer.number} ${scorer.shortName} (${minute}')`,
         tone: scoringTeam === 'user' ? 'blue' : 'gold',
       });
+      soundFx.playNetSwish();
       soundFx.playGoalHorn();
+      soundFx.playSupporterChant();
       if (scorer.profileId === 'ronaldo') {
         soundFx.playSiuuuRoar();
       }
+      soundFx.announceCommentary(
+        `${GOAL_BANNER_PRIMARY} ${GOAL_BANNER_SECONDARY} Scored by ${scorer.name}!`
+      );
 
-      const celebDur = scorer.profileId === 'ronaldo' ? 2.35 : 1.75;
-      if (settings.slowMoReplayEnabled && sim.replayBuffer.length > 20) {
-        sim.phase = 'GOAL_CELEBRATION';
-        sim.phaseTimer = celebDur;
-        sim.replayGoalTeam = scoringTeam;
-        setPhase('GOAL_CELEBRATION');
-      } else {
-        sim.phase = 'GOAL_CELEBRATION';
-        sim.phaseTimer = 2.6;
-        sim.replayGoalTeam = scoringTeam;
-        setPhase('GOAL_CELEBRATION');
-      }
+      const celebDur = scorer.profileId === 'ronaldo' ? 2.75 : 2.1;
+      sim.phase = 'GOAL_CELEBRATION';
+      sim.phaseTimer = celebDur;
+      sim.replayGoalTeam = scoringTeam;
+      setPhase('GOAL_CELEBRATION');
     };
 
     const stepSimulation = (dt: number) => {
@@ -1170,9 +1708,57 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
 
       sim.netRipple.left = Math.max(0, sim.netRipple.left - dt * 1.4);
       sim.netRipple.right = Math.max(0, sim.netRipple.right - dt * 1.4);
-      sim.crowdExcitement = Math.max(0, sim.crowdExcitement - dt * 0.28);
+      sim.crowdExcitement = Math.max(0, sim.crowdExcitement - dt * 0.22);
+      sim.shotCamTimer = Math.max(0, sim.shotCamTimer - dt);
+      sim.smartSwitchCooldown = Math.max(0, sim.smartSwitchCooldown - dt);
+      sim.userPassKeepControlTimer = Math.max(0, sim.userPassKeepControlTimer - dt);
+      if (sim.cutawayTimer > 0) {
+        sim.cutawayTimer = Math.max(0, sim.cutawayTimer - dt);
+        if (sim.cutawayTimer <= 0) {
+          sim.cutawayMode = 'NONE';
+          setCutawayTag(null);
+        }
+      }
+      sim.chantCooldown -= dt;
+      if (sim.chantCooldown <= 0 && sim.phase === 'LIVE') {
+        sim.chantCooldown = 14 + Math.random() * 10;
+        soundFx.playSupporterChant();
+      }
+      if (sim.refSignalTimer > 0) {
+        sim.refSignalTimer = Math.max(0, sim.refSignalTimer - dt);
+        if (sim.refSignalTimer <= 0) sim.refSignal = 'none';
+      }
+      if (sim.frameCounter % 10 === 0) {
+        soundFx.setCrowdExcitement(sim.crowdExcitement);
+      }
 
       if (sim.phase === 'PAUSED' || sim.phase === 'FULLTIME') return;
+
+      if (sim.phase === 'INTRO') {
+        sim.phaseTimer -= dt;
+        const elapsedIntro = 8.0 - Math.max(0, sim.phaseTimer);
+        const stage = elapsedIntro < 2.2 ? 1 : elapsedIntro < 4.2 ? 2 : elapsedIntro < 6.2 ? 3 : 4;
+        if (sim.frameCounter % 8 === 0) {
+          setIntroStage(stage);
+        }
+        sim.frameCounter += 1;
+        if (stage === 4 && sim.phaseTimer < 0.7 && sim.refSignal !== 'whistle') {
+          sim.refSignal = 'whistle';
+          sim.refSignalTimer = 0.7;
+          soundFx.playWhistle(true);
+        } else if (stage === 4 && sim.phaseTimer >= 0.7) {
+          sim.refSignal = 'coin_toss';
+          sim.refSignalTimer = 1.0;
+        }
+        if (sim.phaseTimer <= 0) {
+          resetPositions('user');
+          sim.phase = 'KICKOFF';
+          sim.phaseTimer = 1.1;
+          setPhase('KICKOFF');
+          soundFx.playWhistle(true);
+        }
+        return;
+      }
 
       if (sim.phase === 'KICKOFF' || sim.phase === 'HALFTIME') {
         sim.phaseTimer -= dt;
@@ -1180,6 +1766,10 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
           if (sim.phase === 'HALFTIME') {
             sim.half = 2;
             sim.elapsedHalfSec = 0;
+            sim.inInjuryTime = false;
+            sim.injuryTimer = 0;
+            sim.addedInjuryMin = 0;
+            setInjuryAddedMin(0);
             resetPositions('ai');
           }
           sim.phase = 'LIVE';
@@ -1203,6 +1793,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
           setVarUi(null);
           if (ctx.verdict === 'OFFSIDE') {
             sim.stats.offsides += 1;
+            sim.stoppageEvents += 1;
             setStats({ ...sim.stats });
             const defTeam = ctx.scorerTeam === 'user' ? 'ai' : 'user';
             sim.ball.ownerId = null;
@@ -1212,7 +1803,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
             sim.ball.x = clamp(ctx.defenderLineX, -PITCH_HALF_X + 12, PITCH_HALF_X - 12);
             sim.ball.z = 0;
             sim.ball.pendingOffsideReceiverId = null;
-            const freeKickTaker = sim.players.find((p) => p.team === defTeam && p.role === 'DEF');
+            const freeKickTaker = sim.players.find((p) => p.team === defTeam && p.role === 'DEF' && !p.sentOff);
             if (freeKickTaker) {
               freeKickTaker.x = sim.ball.x;
               freeKickTaker.z = sim.ball.z;
@@ -1220,8 +1811,8 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
             }
             sim.phase = 'LIVE';
             setPhase('LIVE');
-            setBannerText({ title: 'OFFSIDE — NO GOAL', subtitle: 'Free Kick Awarded', tone: 'red' });
-            setTimeout(() => setBannerText(null), 1600);
+            setBannerText({ title: 'GOAL DISALLOWED — OFFSIDE', subtitle: 'Free Kick Awarded', tone: 'red' });
+            setTimeout(() => setBannerText(null), 1800);
           } else {
             const scorer =
               sim.players.find((p) => p.id === sim.ball.lastTouchPlayerId) ?? sim.players[0];
@@ -1239,20 +1830,71 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
       if (sim.phase === 'GOAL_CELEBRATION') {
         sim.phaseTimer -= dt;
         sim.goalCelebrationTime += dt;
+
+        // Scorer sprints toward corner flag before leaping into celebration pose; teammates sprint to hug!
+        const scorer = sim.players.find((p) => p.id === sim.goalScorerId);
+        if (scorer) {
+          if (sim.goalCelebrationTime < 0.72) {
+            const dx = sim.goalTargetX - scorer.x;
+            const dz = sim.goalTargetZ - scorer.z;
+            const d = Math.max(0.1, Math.hypot(dx, dz));
+            if (d > 1.2) {
+              scorer.vx = (dx / d) * 8.4;
+              scorer.vz = (dz / d) * 8.4;
+              scorer.x = clamp(scorer.x + scorer.vx * dt, -PITCH_HALF_X + 1.4, PITCH_HALF_X - 1.4);
+              scorer.z = clamp(scorer.z + scorer.vz * dt, -PITCH_HALF_Z + 1.4, PITCH_HALF_Z - 1.4);
+              scorer.yaw = Math.atan2(dx, dz);
+            } else {
+              scorer.vx = 0;
+              scorer.vz = 0;
+            }
+          } else {
+            scorer.vx = 0;
+            scorer.vz = 0;
+          }
+
+          sim.goalHuggerIds.forEach((hid, idx) => {
+            const mate = sim.players.find((p) => p.id === hid);
+            if (!mate) return;
+            const ang = (idx - 1) * 0.95;
+            const hx = scorer.x + Math.cos(ang) * 1.35;
+            const hz = scorer.z + Math.sin(ang) * 1.35;
+            const dx = hx - mate.x;
+            const dz = hz - mate.z;
+            const d = Math.hypot(dx, dz);
+            if (d > 0.65) {
+              mate.vx = (dx / d) * 7.8;
+              mate.vz = (dz / d) * 7.8;
+              mate.x += mate.vx * dt;
+              mate.z += mate.vz * dt;
+              mate.yaw = Math.atan2(dx, dz);
+            } else {
+              mate.vx = 0;
+              mate.vz = 0;
+              mate.yaw = Math.atan2(scorer.x - mate.x, scorer.z - mate.z);
+            }
+          });
+        }
+
         if (sim.phaseTimer <= 0) {
           if (settings.slowMoReplayEnabled && sim.replayBuffer.length > 20) {
             sim.phase = 'GOAL_REPLAY';
-            sim.replayPlaybackIdx = Math.max(0, sim.replayBuffer.length - 88);
-            sim.replayTimer = 3.6;
+            sim.replayPlaybackIdx = Math.max(0, sim.replayBuffer.length - 92);
+            sim.replayTimer = 3.8;
             setPhase('GOAL_REPLAY');
           } else {
             setGoalScorerOverlay(null);
             setBannerText(null);
-            const kickoffTeam = sim.replayGoalTeam === 'user' ? 'ai' : 'user';
-            resetPositions(kickoffTeam);
-            sim.phase = 'KICKOFF';
-            sim.phaseTimer = 0.9;
-            setPhase('KICKOFF');
+            if (gameMode === 'free_kick_challenge') {
+              resetPositions('user');
+              setupAttackingFreeKick();
+            } else {
+              const kickoffTeam = sim.replayGoalTeam === 'user' ? 'ai' : 'user';
+              resetPositions(kickoffTeam);
+              sim.phase = 'KICKOFF';
+              sim.phaseTimer = 0.9;
+              setPhase('KICKOFF');
+            }
           }
         }
         return;
@@ -1265,11 +1907,22 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
         if (sim.replayTimer <= 0 || sim.replayPlaybackIdx >= sim.replayBuffer.length - 1) {
           setGoalScorerOverlay(null);
           setBannerText(null);
-          const kickoffTeam = sim.replayGoalTeam === 'user' ? 'ai' : 'user';
-          resetPositions(kickoffTeam);
-          sim.phase = 'KICKOFF';
-          sim.phaseTimer = 0.9;
-          setPhase('KICKOFF');
+          if (sim.replayReturnPhase === 'FULLTIME') {
+            sim.phase = 'FULLTIME';
+            setPhase('FULLTIME');
+          } else if (sim.replayReturnPhase === 'LIVE') {
+            sim.phase = 'LIVE';
+            setPhase('LIVE');
+          } else if (gameMode === 'free_kick_challenge') {
+            resetPositions('user');
+            setupAttackingFreeKick();
+          } else {
+            const kickoffTeam = sim.replayGoalTeam === 'user' ? 'ai' : 'user';
+            resetPositions(kickoffTeam);
+            sim.phase = 'KICKOFF';
+            sim.phaseTimer = 0.9;
+            setPhase('KICKOFF');
+          }
         }
         return;
       }
@@ -1286,7 +1939,11 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
             const taker = sim.players.find((p) => p.id === sp.takerId);
             if (taker) {
               sim.ball.ownerId = taker.id;
-              executeShoot(taker, sp.type === 'PENALTY' ? 0.85 : 0.74, (Math.random() - 0.5) * 1.4);
+              if (sp.type === 'CORNER_KICK' || sp.type === 'THROW_IN') {
+                executePass(taker, -1, sp.spotZ > 0 ? -0.6 : 0.6);
+              } else {
+                executeShoot(taker, sp.type === 'PENALTY' ? 0.85 : 0.74, (Math.random() - 0.5) * 1.4, true);
+              }
             }
             sim.setPiece = null;
             sim.phase = 'LIVE';
@@ -1299,10 +1956,11 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
 
       // LIVE 3D SIMULATION
       sim.elapsedHalfSec += dt;
+      const baseHalfMin = sim.half === 2 ? 90 : 45;
       const computedMinute = clamp(
         Math.floor((sim.elapsedHalfSec / settings.halfDurationSeconds) * 45) + (sim.half === 2 ? 45 : 0),
         0,
-        90
+        baseHalfMin
       );
       if (sim.frameCounter % 10 === 0) {
         setMatchMinute(computedMinute);
@@ -1310,22 +1968,49 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
       }
 
       if (sim.elapsedHalfSec >= settings.halfDurationSeconds) {
+        if (!sim.inInjuryTime) {
+          sim.inInjuryTime = true;
+          const added = clamp(1 + Math.floor(sim.stoppageEvents * 0.65), 1, 4);
+          sim.addedInjuryMin = added;
+          sim.injuryTimer = added * Math.max(1.8, settings.halfDurationSeconds / 22);
+          setInjuryAddedMin(added);
+          setBannerText({
+            title: `INJURY TIME +${added}'`,
+            subtitle: sim.half === 1 ? 'Added Time First Half' : 'Final Minutes Stoppage Time',
+            tone: 'gold',
+          });
+          window.setTimeout(() => setBannerText(null), 1800);
+        } else {
+          sim.injuryTimer -= dt;
+        }
+      }
+
+      if (sim.inInjuryTime && sim.injuryTimer <= 0) {
         if (sim.half === 1) {
           sim.phase = 'HALFTIME';
-          sim.phaseTimer = 2.0;
+          sim.phaseTimer = 2.6;
           setPhase('HALFTIME');
           setBannerText({
             title: 'HALF TIME',
-            subtitle: `${userClub.shortCode} ${sim.stats.userScore} – ${sim.stats.aiScore} ${aiClub.shortCode}`,
+            subtitle: `${userClub.shortCode} ${sim.stats.userScore} – ${sim.stats.aiScore} ${aiDisplayShort}`,
             tone: 'blue',
           });
-          soundFx.playWhistle(true);
+          soundFx.playPeriodWhistle(false);
           return;
         } else {
           sim.phase = 'FULLTIME';
           setPhase('FULLTIME');
           setStats({ ...sim.stats });
-          soundFx.playWhistle(true);
+          soundFx.playPeriodWhistle(true);
+          if (!sim.fullTimeReported) {
+            sim.fullTimeReported = true;
+            onMatchComplete?.({
+              userScore: sim.stats.userScore,
+              aiScore: sim.stats.aiScore,
+              goalsByProfileId: { ...sim.goalsByProfileId },
+              assistsByProfileId: { ...sim.assistsByProfileId },
+            });
+          }
           return;
         }
       }
@@ -1364,57 +2049,123 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
       sim.aiDecisionCooldown = Math.max(0, sim.aiDecisionCooldown - dt);
       sim.userMateDecisionCooldown = Math.max(0, sim.userMateDecisionCooldown - dt);
 
-      // AI closest chaser
-      const aiOutfield = sim.players.filter((p) => p.team === 'ai' && p.role !== 'GK');
-      let aiChaserId = '';
-      let minAiDist = Infinity;
-      for (const p of aiOutfield) {
-        const d = distXZ(p.x, p.z, sim.ball.x, sim.ball.z);
-        if (d < minAiDist) {
-          minAiDist = d;
-          aiChaserId = p.id;
+      // AI Defensive Coordination: Primary Presser + Second Lane-Cover Defender
+      const aiOutfield = sim.players.filter((p) => p.team === 'ai' && p.role !== 'GK' && !p.sentOff);
+      const aiRankedByBall = [...aiOutfield].sort(
+        (a, b) => distXZ(a.x, a.z, sim.ball.x, sim.ball.z) - distXZ(b.x, b.z, sim.ball.x, sim.ball.z)
+      );
+      const aiChaserId = aiRankedByBall[0]?.id ?? '';
+      const aiCoverId = aiRankedByBall[1]?.id ?? '';
+
+      // Smart Player Selection: maintain Ronaldo/user manual control during user possession,
+      // and intelligently select the closest suitable defender/runner when possession shifts or ball is contested.
+      if (switchModeRef.current !== 'manual_only') {
+        const currentActive = sim.players.find((p) => p.id === sim.activeUserId && !p.sentOff);
+        const userHasBall = !!sim.ball.ownerId && sim.ball.ownerId.startsWith('user_');
+        const activeIsRonaldo = currentActive?.profileId === 'ronaldo';
+        const keepManualOnUserPossession =
+          userHasBall || sim.userPassKeepControlTimer > 0 || activeIsRonaldo;
+
+        if (userHasBall && sim.ball.ownerId !== sim.activeUserId && !keepManualOnUserPossession && sim.smartSwitchCooldown <= 0) {
+          sim.activeUserId = sim.ball.ownerId!;
+          sim.smartSwitchCooldown = 0.45;
+        } else if ((!userHasBall && sim.userPassKeepControlTimer <= 0) && sim.smartSwitchCooldown <= 0) {
+          const userOutfield = sim.players.filter((p) => p.team === 'user' && p.role !== 'GK' && !p.sentOff);
+          const curDist = currentActive ? distXZ(currentActive.x, currentActive.z, sim.ball.x, sim.ball.z) : 999;
+          let bestMate: SimPlayer | null = null;
+          let bestScore = curDist;
+          for (const m of userOutfield) {
+            const d = distXZ(m.x, m.z, sim.ball.x, sim.ball.z);
+            const goalSideBonus = sim.ball.ownerId?.startsWith('ai_') && m.x < sim.ball.x ? -1.8 : 0;
+            const score = d + goalSideBonus;
+            if (score < bestScore - 3.2) {
+              bestScore = score;
+              bestMate = m;
+            }
+          }
+          if (bestMate && bestMate.id !== sim.activeUserId && (!activeIsRonaldo || sim.ball.ownerId?.startsWith('ai_'))) {
+            sim.activeUserId = bestMate.id;
+            sim.smartSwitchCooldown = 0.65;
+          }
         }
       }
 
-      // NOTE: ZERO automatic player switching here! User's activeUserId remains fixed until PLAYER SWITCH / Q is pressed.
+      // Dynamic Crowd Excitement builds naturally in attacking final third
+      if (Math.abs(sim.ball.x) > PITCH_HALF_X * 0.56) {
+        sim.crowdExcitement = Math.min(1, sim.crowdExcitement + dt * 0.18);
+      }
 
       // Update players
       for (const p of sim.players) {
+        if (p.sentOff) {
+          p.vx = 0;
+          p.vz = 0;
+          p.x = -6;
+          p.z = PITCH_HALF_Z + 8;
+          continue;
+        }
         p.skillTimer = Math.max(0, p.skillTimer - dt);
+        p.skillExitBoost = Math.max(0, p.skillExitBoost - dt);
+        p.wrongFootTimer = Math.max(0, p.wrongFootTimer - dt);
+        p.interactionTimer = Math.max(0, p.interactionTimer - dt);
+        if (p.interactionTimer <= 0) p.interaction = null;
         p.tackleTimer = Math.max(0, p.tackleTimer - dt);
+        p.injuredTimer = Math.max(0, p.injuredTimer - dt);
         p.stunTimer = Math.max(0, p.stunTimer - dt);
         p.kickTimer = Math.max(0, p.kickTimer - dt);
+        if (p.kickTimer <= 0) p.shotStyle = 'normal';
         p.headerTimer = Math.max(0, p.headerTimer - dt);
         p.diveTimer = Math.max(0, p.diveTimer - dt);
         if (p.diveTimer <= 0) p.diveDir = 0;
 
         if (p.stunTimer > 0) {
-          p.x = clamp(p.x + p.vx * dt, -PITCH_HALF_X + 0.6, PITCH_HALF_X - 0.6);
-          p.z = clamp(p.z + p.vz * dt, -PITCH_HALF_Z + 0.6, PITCH_HALF_Z - 0.6);
+          p.x = clamp(p.x + p.vx * dt, -PITCH_HALF_X + 0.65, PITCH_HALF_X - 0.65);
+          p.z = clamp(p.z + p.vz * dt, -PITCH_HALF_Z + 0.65, PITCH_HALF_Z - 0.65);
           p.vx *= 0.88;
           p.vz *= 0.88;
           continue;
         }
 
         if (p.tackleTimer > 0) {
-          p.x = clamp(p.x + p.vx * dt, -PITCH_HALF_X + 0.6, PITCH_HALF_X - 0.6);
-          p.z = clamp(p.z + p.vz * dt, -PITCH_HALF_Z + 0.6, PITCH_HALF_Z - 0.6);
+          p.x = clamp(p.x + p.vx * dt, -PITCH_HALF_X + 0.65, PITCH_HALF_X - 0.65);
+          p.z = clamp(p.z + p.vz * dt, -PITCH_HALF_Z + 0.65, PITCH_HALF_Z - 0.65);
           p.vx *= 0.92;
           p.vz *= 0.92;
           continue;
         }
 
-        const baseSpeed = 6.8 + (p.pac - 65) * 0.09;
+        const isRonaldo = p.profileId === 'ronaldo';
+        const isMessi = p.profileId === 'messi';
+        const baseSpeed = 6.9 + (p.pac - 65) * 0.092 + (isRonaldo ? 0.35 : isMessi ? 0.2 : 0);
 
         if (p.id === sim.activeUserId) {
-          // User controlled footballer
-          const sprintBoost = isSprinting && p.stamina > 5 ? 1.32 : 1.0;
-          const skillBoost = p.skillTimer > 0 ? 1.36 : 1.0;
+          // User controlled footballer (Ronaldo/Messi close-control dribbling + burst)
+          const sprintBoost = isSprinting && p.stamina > 5 ? (isRonaldo ? 1.35 : 1.31) : 1.0;
+          const skillBoost = p.skillTimer > 0 ? 1.24 : p.skillExitBoost > 0 ? 1.32 : 1.0;
           if (isSprinting && inMag > 0.2) {
-            p.stamina = Math.max(0, p.stamina - 20 * dt);
+            p.stamina = Math.max(0, p.stamina - 19 * dt);
+            sim.footstepAccum += dt;
+            if (sim.footstepAccum > 0.26) {
+              sim.footstepAccum = 0;
+              soundFx.playFootstepTick();
+            }
           } else {
             p.stamina = Math.min(100, p.stamina + 14 * dt);
           }
+
+          // Subtle natural close-control shoulder feints when carrying ball near defender
+          const closeOpp =
+            sim.ball.ownerId === p.id
+              ? sim.players.find(
+                  (o) => o.team !== p.team && !o.sentOff && distXZ(p.x, p.z, o.x, o.z) < 4.2
+                )
+              : undefined;
+          if (closeOpp && inMag > 0.15) {
+            p.feintLean = Math.sin(sim.frameCounter * 0.18 + p.phaseOffset) * (isMessi ? 0.72 : 0.58);
+          } else {
+            p.feintLean *= 0.85;
+          }
+
           const spd = baseSpeed * sprintBoost * skillBoost;
           p.vx = inX * spd;
           p.vz = inZ * spd;
@@ -1422,19 +2173,48 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
             p.targetYaw = Math.atan2(inX, inZ);
           }
         } else if (p.role === 'GK') {
-          const goalX = p.team === 'user' ? -PITCH_HALF_X + 1.8 : PITCH_HALF_X - 1.8;
-          const targetZ = clamp(sim.ball.z, -GOAL_HALF_W + 0.5, GOAL_HALF_W - 0.5);
-          const dx = goalX - p.x;
+          // Intelligent Goalkeeper positioning: bisect shooting angle + anticipate incoming shot trajectory
+          const goalLineX = p.team === 'user' ? -PITCH_HALF_X + 1.85 : PITCH_HALF_X - 1.85;
+          const ownGoalSign = p.team === 'user' ? -1 : 1;
+          const ballInDangerHalf =
+            p.team === 'user' ? sim.ball.x < -12 : sim.ball.x > 12;
+          const advanceOffLine = ballInDangerHalf ? 1.85 : 0.5;
+          const targetX = goalLineX - ownGoalSign * advanceOffLine;
+
+          // Predict Z if a shot is flying toward this goal
+          const shotTowardOwnGoal =
+            !sim.ball.ownerId &&
+            Math.abs(sim.ball.vx) > 9 &&
+            (p.team === 'user' ? sim.ball.vx < 0 : sim.ball.vx > 0);
+          let desiredZ = sim.ball.z * 0.36;
+          if (shotTowardOwnGoal) {
+            const tHit = Math.abs((goalLineX - sim.ball.x) / sim.ball.vx);
+            const predictedZ = sim.ball.z + sim.ball.vz * clamp(tHit, 0, 1.2);
+            desiredZ = clamp(predictedZ, -GOAL_HALF_W + 0.35, GOAL_HALF_W - 0.35);
+            if (Math.abs(sim.ball.x - goalLineX) < 22 && Math.abs(desiredZ - p.z) > 0.85 && p.diveTimer <= 0) {
+              p.diveDir = desiredZ > p.z ? 1 : -1;
+              p.diveTimer = 0.5;
+            }
+          }
+          const targetZ = clamp(desiredZ, -GOAL_HALF_W + 0.4, GOAL_HALF_W - 0.4);
+          const dx = targetX - p.x;
           const dz = targetZ - p.z;
           const d = Math.hypot(dx, dz);
-          const gkSpeed = 8.4 * (p.team === 'ai' ? diffSpeedMult : 1);
-          if (d > 0.25) {
-            p.vx = (dx / d) * Math.min(gkSpeed, d * 5);
-            p.vz = (dz / d) * Math.min(gkSpeed, d * 5);
-            p.targetYaw = p.team === 'user' ? Math.PI / 2 : -Math.PI / 2;
+          const gkSpeed = 9.2 * (p.team === 'ai' ? diffSpeedMult : 1);
+          if (d > 0.2) {
+            p.vx = (dx / d) * Math.min(gkSpeed, d * 5.8);
+            p.vz = (dz / d) * Math.min(gkSpeed, d * 5.8);
+            p.targetYaw = Math.atan2(sim.ball.x - p.x, sim.ball.z - p.z);
           } else {
             p.vx = 0;
             p.vz = 0;
+            p.targetYaw = p.team === 'user' ? Math.PI / 2 : -Math.PI / 2;
+          }
+
+          // Organize defense when ball is in midfield
+          if (!ballInDangerHalf && sim.frameCounter % 240 === 90 && !p.interaction) {
+            p.interaction = 'point_space';
+            p.interactionTimer = 0.9;
           }
 
           if (sim.ball.ownerId === p.id && sim.aiDecisionCooldown <= 0) {
@@ -1442,13 +2222,13 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
             executePass(p, p.team === 'user' ? 1 : -1, (Math.random() - 0.5) * 0.6);
           }
         } else if (p.team === 'user') {
-          // User AI Teammate (when user is controlling someone else, e.g. Ronaldo after passing!)
+          // User Teammates: intelligent forward runs, calling for pass, and coordinated support
           if (sim.ball.ownerId === p.id) {
             const goalDirX = PITCH_HALF_X - p.x;
             const goalDirZ = -p.z;
             const gDist = Math.hypot(goalDirX, goalDirZ);
-            p.vx = (goalDirX / gDist) * baseSpeed * 0.78;
-            p.vz = (goalDirZ / gDist) * baseSpeed * 0.78;
+            p.vx = (goalDirX / gDist) * baseSpeed * 0.82;
+            p.vz = (goalDirZ / gDist) * baseSpeed * 0.82;
             p.targetYaw = Math.atan2(p.vx, p.vz);
 
             const nearestOpp = sim.players
@@ -1458,8 +2238,8 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
             if (sim.userMateDecisionCooldown <= 0) {
               if (p.x > PITCH_HALF_X - 24 && Math.abs(p.z) < 15) {
                 sim.userMateDecisionCooldown = 0.65;
-                executeShoot(p, 0.62, (Math.random() - 0.5) * 0.6);
-              } else if (nearestOpp < 4.5) {
+                executeShoot(p, 0.65, (Math.random() - 0.5) * 0.6);
+              } else if (nearestOpp < 4.8) {
                 sim.userMateDecisionCooldown = 0.55;
                 const activeP = sim.players.find((u) => u.id === sim.activeUserId);
                 if (activeP) {
@@ -1471,29 +2251,41 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
             }
           } else {
             const ballRatioX = sim.ball.x / (PITCH_HALF_X * 2);
-            const shiftX = ballRatioX * 16 + (sim.ball.ownerId?.startsWith('user') ? 7.5 : -4.5);
-            const tx = clamp(p.baseX + shiftX, -PITCH_HALF_X + 4, PITCH_HALF_X - 6);
-            const tz = clamp(p.baseZ + sim.ball.z * 0.25, -PITCH_HALF_Z + 2.5, PITCH_HALF_Z - 2.5);
+            const userAttacking = !!sim.ball.ownerId?.startsWith('user');
+            const shiftX = ballRatioX * 22 + (userAttacking ? (p.role === 'FWD' ? 12.5 : 8.5) : -6.5);
+            const tx = clamp(p.baseX + shiftX, -PITCH_HALF_X + 5, PITCH_HALF_X - 6);
+            const tz = clamp(p.baseZ + sim.ball.z * 0.28, -PITCH_HALF_Z + 3, PITCH_HALF_Z - 3);
             const dx = tx - p.x;
             const dz = tz - p.z;
             const d = Math.hypot(dx, dz);
             if (d > 0.8) {
-              p.vx = (dx / d) * baseSpeed * 0.85;
-              p.vz = (dz / d) * baseSpeed * 0.85;
+              p.vx = (dx / d) * baseSpeed * 0.88;
+              p.vz = (dz / d) * baseSpeed * 0.88;
               p.targetYaw = Math.atan2(dx, dz);
             } else {
               p.vx = 0;
               p.vz = 0;
             }
+            // Attacking teammates making forward runs raise hand to call for a pass
+            if (
+              userAttacking &&
+              (p.role === 'FWD' || p.role === 'MID') &&
+              p.x > sim.ball.x + 6 &&
+              !p.interaction &&
+              sim.frameCounter % 95 === Math.floor(p.phaseOffset * 10) % 95
+            ) {
+              p.interaction = Math.random() < 0.65 ? 'call_pass' : 'point_space';
+              p.interactionTimer = 1.05;
+            }
           }
         } else {
-          // AI Opponent
+          // Intelligent AI Opponent: smart attacker decisions + coordinated jockeying & lane-covering defenders
           const hasBall = sim.ball.ownerId === p.id;
           if (hasBall) {
             const goalDirX = -PITCH_HALF_X - p.x;
             const goalDirZ = -p.z;
             const gDist = Math.hypot(goalDirX, goalDirZ);
-            const spd = baseSpeed * diffSpeedMult * 0.92;
+            const spd = baseSpeed * diffSpeedMult * 0.94;
             p.vx = (goalDirX / gDist) * spd;
             p.vz = (goalDirZ / gDist) * spd;
             p.targetYaw = Math.atan2(p.vx, p.vz);
@@ -1504,43 +2296,74 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
 
             if (sim.aiDecisionCooldown <= 0) {
               if (p.x < -PITCH_HALF_X + 27 && Math.abs(p.z) < 16) {
-                sim.aiDecisionCooldown = 0.6;
-                executeShoot(p, 0.55 + Math.random() * 0.35, (Math.random() - 0.5) * 0.9);
+                sim.aiDecisionCooldown = 0.58;
+                executeShoot(p, 0.58 + Math.random() * 0.34, (Math.random() - 0.5) * 0.9);
               } else if (nearestDef < 5.5 || Math.random() < 0.024) {
                 sim.aiDecisionCooldown = 0.48;
                 executePass(p, -1, (Math.random() - 0.5) * 0.9);
               }
             }
+          } else if (p.wrongFootTimer > 0) {
+            // Defender momentarily wrong-footed by attacker's feint/skill!
+            p.vx *= 0.85;
+            p.vz *= 0.85;
           } else if (p.id === aiChaserId && (!sim.ball.ownerId || sim.ball.ownerId.startsWith('user'))) {
-            const dx = sim.ball.x - p.x;
-            const dz = sim.ball.z - p.z;
+            // Primary presser approaches goal-side intercept angle & jockeys before committing tackle
+            const goalSideOffset = sim.ball.ownerId ? 1.15 : 0;
+            const targetX = clamp(sim.ball.x + goalSideOffset, -PITCH_HALF_X + 4, PITCH_HALF_X - 2);
+            const targetZ = clamp(sim.ball.z * 0.95, -PITCH_HALF_Z + 1.5, PITCH_HALF_Z - 1.5);
+            const dx = targetX - p.x;
+            const dz = targetZ - p.z;
             const d = Math.hypot(dx, dz);
-            const spd = baseSpeed * diffSpeedMult;
-            if (d > 0.3) {
+            const rawDist = distXZ(p.x, p.z, sim.ball.x, sim.ball.z);
+            const jockeying = rawDist < 3.4 && sim.ball.ownerId?.startsWith('user');
+            const spd = baseSpeed * diffSpeedMult * (jockeying ? 0.78 : 1.0);
+            if (d > 0.25) {
               p.vx = (dx / d) * spd;
               p.vz = (dz / d) * spd;
-              p.targetYaw = Math.atan2(dx, dz);
+              p.targetYaw = Math.atan2(sim.ball.x - p.x, sim.ball.z - p.z);
+            } else {
+              p.vx = 0;
+              p.vz = 0;
+              p.targetYaw = Math.atan2(sim.ball.x - p.x, sim.ball.z - p.z);
             }
             if (
-              d < 3.6 &&
+              rawDist < 2.65 &&
               sim.ball.ownerId?.startsWith('user') &&
               sim.aiDecisionCooldown <= 0 &&
-              Math.random() < (settings.difficulty === 'legendary' ? 0.14 : 0.07)
+              Math.random() < (settings.difficulty === 'legendary' ? 0.16 : 0.09)
             ) {
-              sim.aiDecisionCooldown = 0.9;
+              sim.aiDecisionCooldown = 0.85;
               executeTackle(p);
+            }
+          } else if (p.id === aiCoverId && (!sim.ball.ownerId || sim.ball.ownerId.startsWith('user'))) {
+            // Second defender covers shooting/passing lane toward AI goal (65% toward own goal from ball)
+            const coverX = clamp(sim.ball.x * 0.55 + (PITCH_HALF_X - 10) * 0.45, -PITCH_HALF_X + 10, PITCH_HALF_X - 5);
+            const coverZ = clamp(sim.ball.z * 0.52, -16, 16);
+            const dx = coverX - p.x;
+            const dz = coverZ - p.z;
+            const d = Math.hypot(dx, dz);
+            if (d > 0.7) {
+              const spd = baseSpeed * diffSpeedMult * 0.92;
+              p.vx = (dx / d) * spd;
+              p.vz = (dz / d) * spd;
+              p.targetYaw = Math.atan2(sim.ball.x - p.x, sim.ball.z - p.z);
+            } else {
+              p.vx = 0;
+              p.vz = 0;
+              p.targetYaw = Math.atan2(sim.ball.x - p.x, sim.ball.z - p.z);
             }
           } else {
             const ballRatioX = sim.ball.x / (PITCH_HALF_X * 2);
-            const shiftX = ballRatioX * 16 + (sim.ball.ownerId?.startsWith('ai') ? -7.5 : 4.5);
+            const shiftX = ballRatioX * 22 + (sim.ball.ownerId?.startsWith('ai') ? -9.5 : 5.5);
             const tx = clamp(p.baseX + shiftX, -PITCH_HALF_X + 6, PITCH_HALF_X - 4);
-            const tz = clamp(p.baseZ + sim.ball.z * 0.28, -PITCH_HALF_Z + 2.5, PITCH_HALF_Z - 2.5);
+            const tz = clamp(p.baseZ + sim.ball.z * 0.28, -PITCH_HALF_Z + 3, PITCH_HALF_Z - 3);
             const dx = tx - p.x;
             const dz = tz - p.z;
             const d = Math.hypot(dx, dz);
             if (d > 0.8) {
-              p.vx = (dx / d) * baseSpeed * 0.85 * diffSpeedMult;
-              p.vz = (dz / d) * baseSpeed * 0.85 * diffSpeedMult;
+              p.vx = (dx / d) * baseSpeed * 0.88 * diffSpeedMult;
+              p.vz = (dz / d) * baseSpeed * 0.88 * diffSpeedMult;
               p.targetYaw = Math.atan2(dx, dz);
             } else {
               p.vx = 0;
@@ -1550,16 +2373,45 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
         }
 
         const prevYaw = p.yaw;
-        p.yaw = dampAngle(p.yaw, p.targetYaw, p.id === sim.activeUserId ? 14 : 10, dt);
+        const turnLambda =
+          p.id === sim.activeUserId
+            ? p.profileId === 'messi'
+              ? 18
+              : 14.5
+            : 10.5;
+        p.yaw = dampAngle(p.yaw, p.targetYaw, turnLambda, dt);
         p.turnRate = wrapPi(p.yaw - prevYaw) / Math.max(0.001, dt);
 
-        p.x = clamp(p.x + p.vx * dt, -PITCH_HALF_X + 0.6, PITCH_HALF_X - 0.6);
-        p.z = clamp(p.z + p.vz * dt, -PITCH_HALF_Z + 0.6, PITCH_HALF_Z - 0.6);
+        p.x = clamp(p.x + p.vx * dt, -PITCH_HALF_X + 0.65, PITCH_HALF_X - 0.65);
+        p.z = clamp(p.z + p.vz * dt, -PITCH_HALF_Z + 0.65, PITCH_HALF_Z - 0.65);
+      }
+
+      // Physical player-to-player collision separation
+      for (let i = 0; i < sim.players.length; i++) {
+        const a = sim.players[i];
+        if (a.sentOff) continue;
+        for (let j = i + 1; j < sim.players.length; j++) {
+          const bPl = sim.players[j];
+          if (bPl.sentOff) continue;
+          const dx = bPl.x - a.x;
+          const dz = bPl.z - a.z;
+          const d = Math.hypot(dx, dz);
+          const minSep = 0.78;
+          if (d > 0.001 && d < minSep) {
+            const push = (minSep - d) * 0.5;
+            const nx = dx / d;
+            const nz = dz / d;
+            a.x -= nx * push;
+            a.z -= nz * push;
+            bPl.x += nx * push;
+            bPl.z += nz * push;
+          }
+        }
       }
 
       // Referee positioning
-      const refTargetX = clamp(sim.ball.x * 0.65, -36, 36);
-      const refTargetZ = clamp(sim.ball.z * 0.55 - 10, -28, 28);
+      const refTargetX = clamp(sim.ball.x * 0.65, -46, 46);
+      const refTargetZ = clamp(sim.ball.z * 0.55 - 10, -34, 34);
       const rdx = refTargetX - sim.referee.x;
       const rdz = refTargetZ - sim.referee.z;
       const rd = Math.hypot(rdx, rdz);
@@ -1574,46 +2426,155 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
         sim.referee.vz = 0;
       }
 
-      // Ball 3D physics, tackles & fouls
+      // Ball 3D physics, foot-synced dribbling, skill displacement, tackles, cards & set pieces
       const b = sim.ball;
       if (b.ownerId) {
         const owner = sim.players.find((p) => p.id === b.ownerId);
-        if (owner) {
+        if (owner && !owner.sentOff) {
           const ownerSpd = Math.hypot(owner.vx, owner.vz);
-          const stridePhase = sim.frameCounter * 0.28 + owner.phaseOffset;
-          const strideTap = ownerSpd > 0.5 ? Math.abs(Math.sin(stridePhase)) * 0.22 : 0;
-          const footWeave = ownerSpd > 0.5 ? Math.sin(stridePhase) * 0.14 : 0.1;
+          const isMessiOwner = owner.profileId === 'messi';
+          const isRonaldoOwner = owner.profileId === 'ronaldo';
+          const strideFreq = isMessiOwner ? 0.36 : 0.28;
+          const stridePhase = sim.frameCounter * strideFreq + owner.phaseOffset;
+          const strideTap =
+            ownerSpd > 0.45
+              ? Math.abs(Math.sin(stridePhase)) * (isMessiOwner ? 0.14 : isRonaldoOwner ? 0.26 : 0.21)
+              : 0;
+          const footWeave =
+            ownerSpd > 0.45
+              ? Math.sin(stridePhase) * (isMessiOwner ? 0.18 : 0.14)
+              : 0.1;
           const fwdX = Math.sin(owner.yaw);
           const fwdZ = Math.cos(owner.yaw);
           const rightX = Math.cos(owner.yaw);
           const rightZ = -Math.sin(owner.yaw);
-          b.x = owner.x + fwdX * (0.76 + strideTap) + rightX * footWeave;
-          b.z = owner.z + fwdZ * (0.76 + strideTap) + rightZ * footWeave;
-          b.y = 0;
+
+          let skillFwdOffset = 0;
+          let skillRightOffset = 0;
+          let skillBallY = 0;
+          if (owner.skillTimer > 0) {
+            const sp = clamp(1 - owner.skillTimer / Math.max(0.1, owner.skillDuration), 0, 1);
+            if (owner.skillStyle === 'ball_roll' || owner.skillStyle === 'ronaldo_chop') {
+              skillRightOffset = Math.sin(sp * Math.PI) * 0.72;
+              skillFwdOffset = sp > 0.5 ? (sp - 0.5) * 0.65 : 0;
+            } else if (owner.skillStyle === 'drag_back') {
+              skillFwdOffset = -Math.sin(sp * Math.PI) * 0.55;
+            } else if (owner.skillStyle === 'elastico') {
+              skillRightOffset = Math.sin(sp * Math.PI * 2) * 0.58;
+            } else if (owner.skillStyle === 'heel_flick') {
+              skillBallY = Math.sin(sp * Math.PI) * 0.42;
+              skillFwdOffset = sp * 0.55;
+            } else if (owner.skillStyle === 'body_feint') {
+              skillRightOffset = -Math.sin(sp * Math.PI) * 0.4;
+            }
+          }
+
+          const baseTether = isMessiOwner ? 0.68 : 0.76;
+          b.x = owner.x + fwdX * (baseTether + strideTap + skillFwdOffset) + rightX * (footWeave + skillRightOffset);
+          b.z = owner.z + fwdZ * (baseTether + strideTap + skillFwdOffset) + rightZ * (footWeave + skillRightOffset);
+          b.y = skillBallY;
           b.vx = owner.vx;
           b.vz = owner.vz;
           b.vy = 0;
           b.knuckleDip = 0;
+          b.curveSpin = 0;
           if (owner.team === 'user') sim.stats.userPossessionTicks += 1;
           else sim.stats.aiPossessionTicks += 1;
 
           for (const opp of sim.players) {
-            if (opp.team !== owner.team && opp.stunTimer <= 0 && owner.skillTimer <= 0) {
+            if (opp.team !== owner.team && !opp.sentOff && opp.stunTimer <= 0) {
               const distToBall = distXZ(opp.x, opp.z, b.x, b.z);
               const distToOwner = distXZ(opp.x, opp.z, owner.x, owner.z);
 
-              // Foul detection: reckless tackle hits player body directly before ball -> triggers Free Kick or Penalty
-              if (opp.tackleTimer > 0.14 && distToOwner < 0.88 && distToBall > 1.15) {
+              // Active skill beats nearby defender (wrong-foots defender + boosts crowd & attacker exit sprint!)
+              if (owner.skillTimer > 0 && distToOwner < 2.35 && opp.wrongFootTimer <= 0) {
+                opp.wrongFootTimer = 0.78;
+                owner.skillExitBoost = 0.55;
+                sim.crowdExcitement = Math.min(1, sim.crowdExcitement + 0.22);
+                if (distToOwner < 1.35) {
+                  owner.skillStyle = 'nutmeg';
+                  opp.stunTimer = 0.55;
+                  if (owner.team === 'user') {
+                    triggerSignatureToast('NUTMEG!');
+                  }
+                }
+                break;
+              }
+              if (owner.skillTimer > 0) continue;
+
+              // Foul detection: reckless tackle hits player body directly before ball -> Yellow/Red Card + Free Kick/Penalty
+              if (opp.tackleTimer > 0.14 && !opp.standingTackle && distToOwner < 0.88 && distToBall > 1.15) {
                 if (opp.team === 'user') sim.stats.userFouls += 1;
                 else sim.stats.aiFouls += 1;
-                setStats({ ...sim.stats });
+                sim.stoppageEvents += 1;
                 opp.tackleTimer = 0;
                 opp.stunTimer = 0.95;
+
+                // Teammate runs to help fouled player up + medical check if injured
+                const helper = sim.players.find(
+                  (m) => m.team === owner.team && m.id !== owner.id && m.role !== 'GK' && !m.sentOff
+                );
+                if (helper) {
+                  helper.interaction = 'help_up';
+                  helper.interactionTimer = 1.6;
+                }
+
+                // Occasional minor injury check on heavy reckless slide
+                if (Math.random() < 0.25) {
+                  owner.injuredTimer = 2.6;
+                  sim.cutawayMode = 'INJURY_CHECK';
+                  sim.cutawayTimer = 2.2;
+                  sim.cutawayActorId = owner.id;
+                  sim.pendingMedicalAlert = { x: owner.x, z: owner.z };
+                  setCutawayTag({
+                    title: `MEDICAL CHECK · #${owner.number} ${owner.shortName}`,
+                    subtitle: 'Medical staff & captain attend on touchline',
+                  });
+                }
 
                 const attackerIsUser = owner.team === 'user';
                 const inOpponentBox = attackerIsUser
                   ? owner.x > PITCH_HALF_X - 16.5 && Math.abs(owner.z) < 20.16
                   : owner.x < -PITCH_HALF_X + 16.5 && Math.abs(owner.z) < 20.16;
+
+                let cardLabel = 'FOUL';
+                if (inOpponentBox || opp.yellowCount > 0 || Math.random() < 0.55) {
+                  opp.yellowCount += 1;
+                  if (opp.yellowCount >= 2) {
+                    opp.sentOff = true;
+                    if (opp.team === 'user') {
+                      sim.stats.userRedCards += 1;
+                      if (opp.id === sim.activeUserId) {
+                        const fallback = sim.players.find((p) => p.team === 'user' && !p.sentOff && p.role !== 'GK');
+                        if (fallback) sim.activeUserId = fallback.id;
+                      }
+                    } else {
+                      sim.stats.aiRedCards += 1;
+                    }
+                    sim.refSignal = 'red_card';
+                    sim.refSignalTimer = 2.2;
+                    cardLabel = `RED CARD — #${opp.number} ${opp.shortName.toUpperCase()} SENT OFF`;
+                  } else {
+                    if (opp.team === 'user') sim.stats.userYellowCards += 1;
+                    else sim.stats.aiYellowCards += 1;
+                    sim.refSignal = 'yellow_card';
+                    sim.refSignalTimer = 1.9;
+                    cardLabel = `YELLOW CARD — #${opp.number} ${opp.shortName.toUpperCase()}`;
+                    sim.cutawayMode = 'REF_ARGUE';
+                    sim.cutawayTimer = 1.9;
+                    sim.cutawayActorId = opp.id;
+                    setCutawayTag({
+                      title: `${cardLabel}`,
+                      subtitle: `${opp.shortName} protests referee decision`,
+                    });
+                  }
+                  soundFx.playCardWhistle();
+                } else {
+                  sim.refSignal = 'whistle';
+                  sim.refSignalTimer = 1.4;
+                  soundFx.playWhistle(true);
+                }
+                setStats({ ...sim.stats });
 
                 const spType: 'FREE_KICK' | 'PENALTY' = inOpponentBox ? 'PENALTY' : 'FREE_KICK';
                 const spotX = inOpponentBox
@@ -1627,6 +2588,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
                   sim.players.find(
                     (p) =>
                       p.team === owner.team &&
+                      !p.sentOff &&
                       (p.profileId === 'ronaldo' || p.profileId === 'messi')
                   ) ?? owner;
 
@@ -1651,8 +2613,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
                 sim.ball.vy = 0;
                 sim.ball.vz = 0;
 
-                // Position defensive wall / clear penalty box
-                const defenders = sim.players.filter((p) => p.team !== owner.team && p.role !== 'GK');
+                const defenders = sim.players.filter((p) => p.team !== owner.team && p.role !== 'GK' && !p.sentOff);
                 defenders.forEach((d, idx) => {
                   if (spType === 'PENALTY') {
                     d.x = attackerIsUser ? PITCH_HALF_X - 19 : -PITCH_HALF_X + 19;
@@ -1684,9 +2645,8 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
                 };
                 sim.phase = 'SET_PIECE';
                 setPhase('SET_PIECE');
-                soundFx.playWhistle(true);
                 setBannerText({
-                  title: spType === 'PENALTY' ? 'PENALTY' : 'FREE KICK',
+                  title: spType === 'PENALTY' ? `PENALTY · ${cardLabel}` : `FREE KICK · ${cardLabel}`,
                   subtitle: preferredTaker.shortName,
                   tone: 'red',
                 });
@@ -1700,8 +2660,11 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
                 b.lastTouchTeam = opp.team;
                 b.lastTouchPlayerId = opp.id;
                 owner.stunTimer = 0.35;
+                if (opp.tackleTimer > 0) {
+                  opp.interaction = 'tackle_celebrate';
+                  opp.interactionTimer = 0.95;
+                }
                 soundFx.playKick(0.35);
-                // Strictly NO automatic switching on steal!
                 break;
               }
             }
@@ -1714,19 +2677,154 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
         b.z += b.vz * dt;
         b.y = Math.max(0, b.y + b.vy * dt);
         if (b.y > 0) {
+          // Magnus lateral curve + knuckleball S-swerve in flight
+          const spdXZ = Math.hypot(b.vx, b.vz);
+          if (spdXZ > 2) {
+            const perpX = -b.vz / spdXZ;
+            const perpZ = b.vx / spdXZ;
+            if (Math.abs(b.curveSpin) > 0.05) {
+              b.vx += perpX * b.curveSpin * dt;
+              b.vz += perpZ * b.curveSpin * dt;
+            }
+            if (b.knuckleDip > 0.5) {
+              const swerve = Math.sin(sim.frameCounter * 0.32) * 3.8;
+              b.vx += perpX * swerve * dt;
+              b.vz += perpZ * swerve * dt;
+            }
+          }
+
           b.vy -= (21 + b.knuckleDip) * dt;
           if (b.y <= 0) {
             b.y = 0;
             b.knuckleDip = 0;
-            b.vy = Math.abs(b.vy) > 2.8 ? -b.vy * 0.45 : 0;
+            b.curveSpin = 0;
+            if (Math.abs(b.vy) > 2.4) {
+              soundFx.playBallBounce(clamp(Math.abs(b.vy) / 10, 0.2, 1.0));
+              b.vy = -b.vy * 0.45;
+            } else {
+              b.vy = 0;
+            }
           }
         }
 
-        const frictionPerFrame = Math.pow(stadium.ballFriction, dt * 60);
+        const effectiveFriction =
+          activeWeather === 'rain_night'
+            ? 0.991
+            : activeWeather === 'crisp_evening'
+            ? 0.988
+            : stadium.ballFriction;
+        const frictionPerFrame = Math.pow(effectiveFriction, dt * 60);
         b.vx *= frictionPerFrame;
         b.vz *= frictionPerFrame;
 
-        if (b.z < -PITCH_HALF_Z + BALL_RADIUS) {
+        // Realistic Handball deflection check on chest-height hard drives
+        const ballSpdXZ = Math.hypot(b.vx, b.vz);
+        if (ballSpdXZ > 16 && b.y >= 0.85 && b.y <= 1.55 && b.pickupCooldown <= 0) {
+          const hitDef = sim.players.find(
+            (p) =>
+              p.team !== b.lastTouchTeam &&
+              p.role !== 'GK' &&
+              !p.sentOff &&
+              distXZ(p.x, p.z, b.x, b.z) < 0.72
+          );
+          if (hitDef && Math.random() < 0.14) {
+            const attackingTeam = b.lastTouchTeam;
+            const attackerIsUser = attackingTeam === 'user';
+            const inBox = attackerIsUser
+              ? hitDef.x > PITCH_HALF_X - 16.5 && Math.abs(hitDef.z) < 20.16
+              : hitDef.x < -PITCH_HALF_X + 16.5 && Math.abs(hitDef.z) < 20.16;
+            sim.stoppageEvents += 1;
+            if (hitDef.team === 'user') sim.stats.userFouls += 1;
+            else sim.stats.aiFouls += 1;
+            setStats({ ...sim.stats });
+            sim.refSignal = 'handball';
+            sim.refSignalTimer = 1.9;
+            soundFx.playWhistle(true);
+            const taker =
+              sim.players.find((p) => p.team === attackingTeam && (p.profileId === 'ronaldo' || p.profileId === 'messi') && !p.sentOff) ??
+              sim.players.find((p) => p.team === attackingTeam && p.role !== 'GK' && !p.sentOff);
+            if (taker) {
+              const spotX = inBox ? (attackerIsUser ? PITCH_HALF_X - 11 : -PITCH_HALF_X + 11) : clamp(hitDef.x, -PITCH_HALF_X + 4, PITCH_HALF_X - 4);
+              const spotZ = inBox ? 0 : clamp(hitDef.z, -PITCH_HALF_Z + 4, PITCH_HALF_Z - 4);
+              const goalX = attackerIsUser ? PITCH_HALF_X : -PITCH_HALF_X;
+              const aimYaw = Math.atan2(goalX - spotX, -spotZ);
+              if (attackingTeam === 'user') sim.activeUserId = taker.id;
+              taker.x = spotX - Math.sin(aimYaw) * 1.1;
+              taker.z = spotZ - Math.cos(aimYaw) * 1.1;
+              taker.yaw = aimYaw;
+              taker.targetYaw = aimYaw;
+              b.ownerId = null;
+              b.x = spotX;
+              b.z = spotZ;
+              b.y = 0;
+              b.vx = 0;
+              b.vy = 0;
+              b.vz = 0;
+              sim.setPiece = {
+                type: inBox ? 'PENALTY' : 'FREE_KICK',
+                team: attackingTeam,
+                takerId: taker.id,
+                spotX,
+                spotZ,
+                aiTimer: 1.2,
+              };
+              sim.phase = 'SET_PIECE';
+              setPhase('SET_PIECE');
+              setBannerText({
+                title: inBox ? 'HANDBALL IN THE BOX — PENALTY!' : 'HANDBALL — FREE KICK AWARDED',
+                subtitle: `#${hitDef.number} ${hitDef.shortName}`,
+                tone: 'red',
+              });
+              return;
+            }
+          }
+        }
+
+        // Authentic Throw-Ins when ball crosses sideline touchline (except Free Kick Challenge)
+        if ((b.z < -PITCH_HALF_Z - 0.35 || b.z > PITCH_HALF_Z + 0.35) && gameMode !== 'free_kick_challenge') {
+          const throwTeam: 'user' | 'ai' = b.lastTouchTeam === 'user' ? 'ai' : 'user';
+          const sideZ = b.z < 0 ? -PITCH_HALF_Z + 0.15 : PITCH_HALF_Z - 0.15;
+          const spotX = clamp(b.x, -PITCH_HALF_X + 3, PITCH_HALF_X - 3);
+          const taker =
+            sim.players.find((p) => p.team === throwTeam && p.role !== 'GK' && !p.sentOff) ??
+            sim.players[0];
+          if (taker) {
+            if (throwTeam === 'user') sim.activeUserId = taker.id;
+            taker.x = spotX;
+            taker.z = b.z < 0 ? -PITCH_HALF_Z - 0.55 : PITCH_HALF_Z + 0.55;
+            taker.vx = 0;
+            taker.vz = 0;
+            taker.yaw = b.z < 0 ? 0 : Math.PI;
+            taker.targetYaw = taker.yaw;
+            b.ownerId = null;
+            b.x = spotX;
+            b.z = sideZ;
+            b.y = 0;
+            b.vx = 0;
+            b.vy = 0;
+            b.vz = 0;
+            sim.refSignal = 'throw_in';
+            sim.refSignalTimer = 1.6;
+            sim.stoppageEvents += 1;
+            soundFx.playWhistle(false);
+            sim.setPiece = {
+              type: 'THROW_IN',
+              team: throwTeam,
+              takerId: taker.id,
+              spotX,
+              spotZ: sideZ,
+              aiTimer: 0.95,
+            };
+            sim.phase = 'SET_PIECE';
+            setPhase('SET_PIECE');
+            setBannerText({
+              title: 'THROW-IN',
+              subtitle: `${throwTeam === 'user' ? userClub.shortCode : aiDisplayShort} · #${taker.number} ${taker.shortName}`,
+              tone: throwTeam === 'user' ? 'blue' : 'gold',
+            });
+            return;
+          }
+        } else if (b.z < -PITCH_HALF_Z + BALL_RADIUS) {
           b.z = -PITCH_HALF_Z + BALL_RADIUS;
           b.vz = Math.abs(b.vz) * 0.72;
         } else if (b.z > PITCH_HALF_Z - BALL_RADIUS) {
@@ -1746,31 +2844,163 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
           inGoalZ &&
           Math.abs(b.y - GOAL_HEIGHT) < 0.25;
 
+        const awardCornerOrGoalKick = (attackingTeam: 'user' | 'ai') => {
+          if (gameMode === 'free_kick_challenge') {
+            resetPositions('user');
+            setupAttackingFreeKick();
+            return;
+          }
+          const cornerSideZ = b.z >= 0 ? PITCH_HALF_Z - 0.7 : -PITCH_HALF_Z + 0.7;
+          const cornerX = attackingTeam === 'user' ? PITCH_HALF_X - 0.7 : -PITCH_HALF_X + 0.7;
+          if (b.lastTouchTeam !== attackingTeam) {
+            // CORNER KICK
+            if (attackingTeam === 'user') sim.stats.userCorners += 1;
+            else sim.stats.aiCorners += 1;
+            setStats({ ...sim.stats });
+
+            const taker =
+              sim.players.find((p) => p.team === attackingTeam && p.role === 'MID' && !p.sentOff) ??
+              sim.players.find((p) => p.team === attackingTeam && p.role !== 'GK' && !p.sentOff);
+            if (!taker) return;
+            if (attackingTeam === 'user') sim.activeUserId = taker.id;
+
+            const boxX = attackingTeam === 'user' ? PITCH_HALF_X - 9.5 : -PITCH_HALF_X + 9.5;
+            taker.x = cornerX;
+            taker.z = cornerSideZ + (b.z >= 0 ? 0.5 : -0.5);
+            taker.vx = 0;
+            taker.vz = 0;
+            taker.yaw = Math.atan2(boxX - taker.x, -taker.z);
+            taker.targetYaw = taker.yaw;
+
+            sim.players.forEach((p, idx) => {
+              if (p.id === taker.id || p.role === 'GK' || p.sentOff) return;
+              if (p.team === attackingTeam) {
+                p.x = boxX + (Math.random() - 0.5) * 4.5;
+                p.z = ((idx % 4) - 1.5) * 3.2;
+              } else {
+                p.x = boxX + (attackingTeam === 'user' ? 1.8 : -1.8);
+                p.z = ((idx % 4) - 1.5) * 2.8;
+              }
+              p.vx = 0;
+              p.vz = 0;
+            });
+
+            b.ownerId = null;
+            b.x = cornerX;
+            b.z = cornerSideZ;
+            b.y = 0;
+            b.vx = 0;
+            b.vy = 0;
+            b.vz = 0;
+            sim.setPiece = {
+              type: 'CORNER_KICK',
+              team: attackingTeam,
+              takerId: taker.id,
+              spotX: cornerX,
+              spotZ: cornerSideZ,
+              aiTimer: 1.0,
+            };
+            sim.phase = 'SET_PIECE';
+            setPhase('SET_PIECE');
+            soundFx.playWhistle(false);
+            setBannerText({
+              title: 'CORNER KICK',
+              subtitle: taker.shortName,
+              tone: attackingTeam === 'user' ? 'blue' : 'gold',
+            });
+          } else {
+            // GOAL KICK (give to defending GK cleanly)
+            const defTeam = attackingTeam === 'user' ? 'ai' : 'user';
+            const gk = sim.players.find((p) => p.team === defTeam && p.role === 'GK');
+            if (gk) {
+              gk.x = defTeam === 'user' ? -PITCH_HALF_X + 3.2 : PITCH_HALF_X - 3.2;
+              gk.z = 0;
+              b.ownerId = gk.id;
+              b.x = gk.x;
+              b.z = 0;
+              b.y = 0;
+              b.vx = 0;
+              b.vy = 0;
+              b.vz = 0;
+              b.pickupCooldown = 0.25;
+              setBannerText({
+                title: 'GOAL KICK',
+                subtitle: gk.shortName,
+                tone: 'blue',
+              });
+              window.setTimeout(() => setBannerText(null), 1300);
+            }
+          }
+        };
+
         if (hitLeftPost || hitRightPost || hitCrossbar) {
           b.vx = -b.vx * 0.62;
           b.vz = (b.z < 0 ? -1 : 1) * Math.max(4, Math.abs(b.vz));
           soundFx.playPostHit();
+          sim.crowdExcitement = Math.min(1, sim.crowdExcitement + 0.35);
+          soundFx.playNearMissGasp();
+          const shooter = sim.players.find((pl) => pl.id === b.lastTouchPlayerId);
+          if (shooter) {
+            shooter.interaction = 'miss_reaction';
+            shooter.interactionTimer = 1.4;
+          }
+          sim.cutawayMode = 'COACH_TACTICS';
+          sim.cutawayTimer = 2.0;
+          setCutawayTag({
+            title: 'OFF THE WOODWORK!',
+            subtitle: 'Manager reacts in technical area as supporters roar',
+          });
         } else if (b.x > PITCH_HALF_X + 0.25) {
           if (inGoalZ && b.y < GOAL_HEIGHT) {
             triggerGoal('user');
             return;
           } else {
-            b.x = PITCH_HALF_X - 0.3;
-            b.vx = -Math.abs(b.vx) * 0.58;
+            if (Math.abs(b.z) < GOAL_HALF_W + 2.4 && b.y < GOAL_HEIGHT + 1.8) {
+              soundFx.playNearMissGasp();
+              sim.crowdExcitement = Math.min(1, sim.crowdExcitement + 0.28);
+              const shooter = sim.players.find((pl) => pl.id === b.lastTouchPlayerId);
+              if (shooter) {
+                shooter.interaction = 'miss_reaction';
+                shooter.interactionTimer = 1.35;
+              }
+              sim.cutawayMode = 'CROWD_CHEER';
+              sim.cutawayTimer = 1.8;
+              setCutawayTag({
+                title: 'CLOSE CHANCE!',
+                subtitle: 'Stands erupt as shot whistles past the post',
+              });
+            }
+            awardCornerOrGoalKick('user');
+            return;
           }
         } else if (b.x < -PITCH_HALF_X - 0.25) {
           if (inGoalZ && b.y < GOAL_HEIGHT) {
             triggerGoal('ai');
             return;
           } else {
-            b.x = -PITCH_HALF_X + 0.3;
-            b.vx = Math.abs(b.vx) * 0.58;
+            if (Math.abs(b.z) < GOAL_HALF_W + 2.4 && b.y < GOAL_HEIGHT + 1.8) {
+              soundFx.playNearMissGasp();
+              sim.crowdExcitement = Math.min(1, sim.crowdExcitement + 0.28);
+              const shooter = sim.players.find((pl) => pl.id === b.lastTouchPlayerId);
+              if (shooter) {
+                shooter.interaction = 'miss_reaction';
+                shooter.interactionTimer = 1.35;
+              }
+              sim.cutawayMode = 'CROWD_CHEER';
+              sim.cutawayTimer = 1.8;
+              setCutawayTag({
+                title: 'NARROW MISS!',
+                subtitle: 'Goalkeeper organizes backline for Goal Kick',
+              });
+            }
+            awardCornerOrGoalKick('ai');
+            return;
           }
         }
 
         if (b.pickupCooldown <= 0 && b.y >= 1.25 && b.y <= 2.6) {
           for (const p of sim.players) {
-            if (p.stunTimer > 0 || p.headerTimer > 0 || p.role === 'GK') continue;
+            if (p.sentOff || p.stunTimer > 0 || p.headerTimer > 0 || p.role === 'GK') continue;
             if (distXZ(p.x, p.z, b.x, b.z) < 1.35) {
               const attackingGoal =
                 (p.team === 'user' && p.x > 16) || (p.team === 'ai' && p.x < -16);
@@ -1783,7 +3013,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
 
         if (b.pickupCooldown <= 0 && b.y < 1.25) {
           for (const p of sim.players) {
-            if (p.stunTimer > 0) continue;
+            if (p.sentOff || p.stunTimer > 0) continue;
             const grabDist = p.role === 'GK' ? 1.85 : 1.18;
             if (distXZ(p.x, p.z, b.x, b.z) < grabDist) {
               if (settings.varEnabled && b.pendingOffsideReceiverId === p.id) {
@@ -1810,6 +3040,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
               b.lastTouchPlayerId = p.id;
               b.y = 0;
               b.knuckleDip = 0;
+              b.curveSpin = 0;
               // Strictly NO automatic switching on loose ball pickup!
               break;
             }
@@ -1829,9 +3060,11 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
             yaw: pl.yaw,
             speed: Math.hypot(pl.vx, pl.vz),
             kickTimer: pl.kickTimer,
+            shotStyle: pl.shotStyle,
             lastKickWasPass: pl.lastKickWasPass,
             headerTimer: pl.headerTimer,
             diveDir: pl.diveDir,
+            sentOff: pl.sentOff,
           })),
         });
         if (sim.replayBuffer.length > 130) {
@@ -1892,6 +3125,18 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
     const syncVisualsAndCamera = (dt: number, elapsed: number) => {
       applyPendingSubstitutions();
       const sim = simRef.current;
+      if (sim.pendingSubBoard) {
+        stadiumHandle.showSubBoard(sim.pendingSubBoard.inNum, sim.pendingSubBoard.outNum);
+        sim.pendingSubBoard = null;
+      }
+      if (sim.pendingMedicalAlert) {
+        stadiumHandle.triggerMedicalStaff(sim.pendingMedicalAlert.x, sim.pendingMedicalAlert.z, 3.8);
+        sim.pendingMedicalAlert = null;
+      }
+      if (sim.phase === 'SET_PIECE' && sim.setPiece?.type === 'THROW_IN') {
+        stadiumHandle.triggerLinesmanFlag(sim.setPiece.spotZ < 0 ? 'north' : 'south', 0.4);
+      }
+
       const isReplay = sim.phase === 'GOAL_REPLAY' && sim.replayBuffer.length > 0;
       const replayIdx = clamp(Math.floor(sim.replayPlaybackIdx), 0, Math.max(0, sim.replayBuffer.length - 1));
       const replayFrame = isReplay ? sim.replayBuffer[replayIdx] : null;
@@ -1911,22 +3156,95 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
       const bz = replayFrame ? replayFrame.ballZ : sim.ball.z;
       updateBallVisual(ballRig, bx, by, bz, sim.ball.vx, sim.ball.vz, isReplay ? dt * 0.35 : dt);
 
+      const elapsedIntro = sim.phase === 'INTRO' ? 8.0 - Math.max(0, sim.phaseTimer) : 0;
+
       sim.players.forEach((p, idx) => {
         const rig = playerRigMap.get(p.id);
         if (!rig) return;
 
         const rp = replayFrame ? replayFrame.players[idx] : null;
-        const px = rp ? rp.x : p.x;
-        const pz = rp ? rp.z : p.z;
-        const pyaw = rp ? rp.yaw : p.yaw;
-        const pspeed = rp ? rp.speed : Math.hypot(p.vx, p.vz);
+        const hiddenSentOff = rp ? rp.sentOff : p.sentOff;
+        rig.root.visible = !hiddenSentOff;
+        if (hiddenSentOff) return;
+
+        let px = rp ? rp.x : p.x;
+        let pz = rp ? rp.z : p.z;
+        let pyaw = rp ? rp.yaw : p.yaw;
+        let pspeed = rp ? rp.speed : Math.hypot(p.vx, p.vz);
+        let overrideCeleb:
+          | 'siuuu'
+          | 'skyward'
+          | 'slide'
+          | 'hug'
+          | 'motivate'
+          | 'argue'
+          | 'handshake'
+          | null = null;
+
+        if (sim.phase === 'INTRO') {
+          const teamPlayers = sim.players.filter((pl) => pl.team === p.team);
+          const teamIdx = teamPlayers.indexOf(p);
+          const sideSign = p.team === 'user' ? -1 : 1;
+          if (elapsedIntro < 4.2) {
+            // Walkout columns emerging from North Tunnel (-39 -> -6)
+            const walkProg = clamp((elapsedIntro - 1.5) / 2.7, 0, 1);
+            px = sideSign * 1.45;
+            pz = -39 + walkProg * (22 + teamIdx * 2.2) - teamIdx * 1.4;
+            pyaw = 0;
+            pspeed = walkProg > 0 && walkProg < 1 ? 3.2 : 0;
+          } else if (elapsedIntro < 6.2) {
+            // Official Line-up rows facing broadcast camera
+            px = sideSign * (2.6 + teamIdx * 2.1);
+            pz = -4.2;
+            pyaw = 0;
+            pspeed = 0;
+          } else {
+            // Captains step to center spot for Handshake & Coin Toss
+            const isCap =
+              (p.team === 'user' && p.profileId === selection.captainId) ||
+              (p.team === 'ai' && (p.profileId === 'messi' || p.profileId === 'ronaldo'));
+            if (isCap) {
+              px = sideSign * 1.15;
+              pz = 0;
+              pyaw = sideSign < 0 ? Math.PI / 2 : -Math.PI / 2;
+              pspeed = 0;
+              overrideCeleb = 'handshake';
+            } else {
+              px = sideSign * (3.5 + teamIdx * 2.0);
+              pz = -4.2;
+              pyaw = 0;
+              pspeed = 0;
+            }
+          }
+        }
 
         rig.root.position.set(px, 0, pz);
         rig.root.rotation.y = pyaw;
 
-        const isCelebrating =
+        const isScorerCelebrating =
           (sim.phase === 'GOAL_CELEBRATION' || sim.phase === 'GOAL_REPLAY') &&
           p.id === sim.goalScorerId;
+        const isHuggerCelebrating =
+          sim.phase === 'GOAL_CELEBRATION' && sim.goalHuggerIds.includes(p.id);
+
+        let overrideInteraction: PlayerInteraction | null = !replayFrame ? p.interaction : null;
+        if (isScorerCelebrating) {
+          overrideCeleb = sim.goalCelebrationType;
+        } else if (isHuggerCelebrating) {
+          overrideCeleb = 'hug';
+          if (sim.goalCelebrationTime > 0.9) {
+            overrideInteraction = p.phaseOffset % 2 < 1 ? 'high_five' : 'shoulder_pat';
+          }
+        } else if (sim.cutawayMode === 'REF_ARGUE' && p.id === sim.cutawayActorId) {
+          overrideCeleb = 'argue';
+        } else if (sim.cutawayMode === 'INJURY_CHECK' && p.profileId === selection.captainId) {
+          overrideCeleb = 'motivate';
+        }
+
+        const skillProg =
+          !replayFrame && p.skillTimer > 0
+            ? clamp(1 - p.skillTimer / Math.max(0.1, p.skillDuration), 0, 1)
+            : 0;
 
         animatePlayerRig(rig, {
           playerId: p.profileId,
@@ -1941,21 +3259,30 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
           phaseOffset: p.phaseOffset,
           isSprinting: p.id === sim.activeUserId && (sim.keys.has('ShiftLeft') || sim.touchSprint),
           isTackling: !replayFrame && p.tackleTimer > 0,
+          isStandingTackle: !replayFrame && p.standingTackle,
+          isInjured: !replayFrame && p.injuredTimer > 0,
           isSkill: !replayFrame && p.skillTimer > 0,
+          skillStyle: p.skillStyle,
+          skillProgress: skillProg,
+          isDribbling: !replayFrame && sim.ball.ownerId === p.id,
+          feintLean: !replayFrame ? p.feintLean : 0,
           kickTimer: rp ? rp.kickTimer : p.kickTimer,
+          shotStyle: rp ? rp.shotStyle : p.shotStyle,
           isPassKick: rp ? rp.lastKickWasPass : p.lastKickWasPass,
           headerTimer: rp ? rp.headerTimer : p.headerTimer,
           diveDir: rp ? rp.diveDir : p.diveDir,
-          celebration: isCelebrating ? sim.goalCelebrationType : null,
+          celebration: overrideCeleb,
           celebrationTime: sim.goalCelebrationTime,
+          interaction: overrideInteraction,
+          interactionTime: elapsed,
         });
 
         // Turf spray burst on slide tackles, powerful strikes, and SIUUU landing stomp
-        if (!replayFrame && p.tackleTimer > 0.24 && sim.frameCounter % 2 === 0) {
+        if (!replayFrame && !p.standingTackle && p.tackleTimer > 0.24 && sim.frameCounter % 2 === 0) {
           spawnTurfBurst(px, pz, -Math.sin(pyaw), -Math.cos(pyaw), 3, 0.75);
         } else if (!replayFrame && p.kickTimer > 0.29 && !p.lastKickWasPass && sim.frameCounter % 2 === 0) {
           spawnTurfBurst(px + Math.sin(pyaw) * 0.5, pz + Math.cos(pyaw) * 0.5, -Math.sin(pyaw), -Math.cos(pyaw), 5, 1.0);
-        } else if (isCelebrating && sim.goalCelebrationType === 'siuuu' && Math.abs(sim.goalCelebrationTime - 0.88) < 0.035) {
+        } else if (isScorerCelebrating && sim.goalCelebrationType === 'siuuu' && Math.abs(sim.goalCelebrationTime - 1.35) < 0.035) {
           spawnTurfBurst(px, pz, 0, 0, 12, 1.1);
         }
       });
@@ -1983,26 +3310,30 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
       }
       turfInst.instanceMatrix.needsUpdate = true;
 
-      // Update smooth Active Player Indicator (ring + overhead triangle + nameplate)
-      const activeP = sim.players.find((p) => p.id === sim.activeUserId);
+      // Update smooth Active Player Indicator (RED pressing/defending, YELLOW active possession)
+      const activeP = sim.players.find((p) => p.id === sim.activeUserId && !p.sentOff);
       const showIndicator =
         !isReplay &&
-        (sim.phase === 'LIVE' || sim.phase === 'KICKOFF' || sim.phase === 'PAUSED') &&
+        (sim.phase === 'LIVE' || sim.phase === 'KICKOFF' || sim.phase === 'PAUSED' || sim.phase === 'SET_PIECE') &&
         !!activeP;
       if (activeP) {
+        activeIndicator.setIndicatorTone(sim.ball.ownerId?.startsWith('user_') ? 'yellow' : 'red');
         activeIndicator.setPlayerLabel(activeP.number, activeP.shortName);
         activeIndicator.update(dt, elapsed, activeP.x, activeP.z, activeP.yaw, showIndicator);
       } else {
         activeIndicator.update(dt, elapsed, 0, 0, 0, false);
       }
 
-      // Referee
+      // Referee positioning
       if (refRig) {
-        refRig.root.position.set(sim.referee.x, 0, sim.referee.z);
-        refRig.root.rotation.y = sim.referee.yaw;
+        const refX = sim.phase === 'INTRO' && elapsedIntro >= 6.2 ? 0 : sim.referee.x;
+        const refZ = sim.phase === 'INTRO' && elapsedIntro >= 4.2 ? (elapsedIntro < 6.2 ? -4.2 : -1.9) : sim.referee.z;
+        const refYaw = sim.phase === 'INTRO' && elapsedIntro >= 4.2 ? 0 : sim.referee.yaw;
+        refRig.root.position.set(refX, 0, refZ);
+        refRig.root.rotation.y = refYaw;
         animatePlayerRig(refRig, {
           dt,
-          speed: Math.hypot(sim.referee.vx, sim.referee.vz),
+          speed: sim.phase === 'INTRO' ? 0 : Math.hypot(sim.referee.vx, sim.referee.vz),
           elapsed,
           phaseOffset: 2.3,
           isSprinting: false,
@@ -2010,6 +3341,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
           isSkill: false,
           kickTimer: 0,
           diveDir: 0,
+          refSignal: sim.phase === 'VAR_REVIEW' ? 'var_box' : sim.refSignal,
         });
       }
 
@@ -2023,49 +3355,70 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
         bz
       );
 
-      // EA SPORTS FC-STYLE LIVE TV BROADCAST CAMERA & CINEMATIC CLOSE-UPS
+      // EA SPORTS FC-STYLE 10-MODE LIVE TV BROADCAST CAMERA & CINEMATIC CLOSE-UPS
       let targetFov = 34.0;
-      if (sim.phase === 'VAR_REVIEW' && sim.varCtx) {
+      if (sim.phase === 'INTRO') {
+        if (elapsedIntro < 2.2) {
+          // Stage 1: Aerial Exterior Stadium Architecture, Floodlights & Supporters Entering
+          const p = elapsedIntro / 2.2;
+          _camTargetPos.set(-46 + p * 56, 38 - p * 13, 124 - p * 48);
+          _camTargetLook.set(0, 6.0, -8);
+          targetFov = 42.0;
+        } else if (elapsedIntro < 4.2) {
+          // Stage 2: Stadium Tunnel Walkout
+          const p = (elapsedIntro - 2.2) / 2.0;
+          _camTargetPos.set(6.5 - p * 2.5, 2.8, -(PITCH_HALF_Z - 14) + p * 12);
+          _camTargetLook.set(0, 1.35, -(PITCH_HALF_Z + 1) + p * 14);
+          targetFov = 33.0;
+        } else if (elapsedIntro < 6.2) {
+          // Stage 3: Official Team Line-ups & Match Officials
+          const p = (elapsedIntro - 4.2) / 2.0;
+          _camTargetPos.set(-14 + p * 28, 3.1, 7.5);
+          _camTargetLook.set(0, 1.35, -4.2);
+          targetFov = 32.0;
+        } else {
+          // Stage 4: Captains Handshake, Coin Toss & Starting Whistle
+          _camTargetPos.set(0, 2.2, 6.8);
+          _camTargetLook.set(0, 1.25, -0.4);
+          targetFov = 28.5;
+        }
+      } else if (sim.phase === 'VAR_REVIEW' && sim.varCtx) {
         const midX = (sim.varCtx.attackerX + sim.varCtx.defenderLineX) / 2;
         _camTargetPos.set(midX - 5, 13.5, 20.5);
         _camTargetLook.set(midX, 0.7, 0);
         targetFov = 32.0;
       } else if (sim.phase === 'KICKOFF' && activeP && sim.phaseTimer > 0.35) {
-        // Dramatic pitchside kickoff star intro showing Ronaldo & match ball up close before broadcast pull-back
         _camTargetPos.set(activeP.x - 3.6, 1.95, activeP.z + 6.4);
         _camTargetLook.set(activeP.x + 0.6, 1.25, activeP.z);
         targetFov = 28.5;
       } else if (sim.phase === 'GOAL_CELEBRATION') {
-        // Tight Steadicam close-up showcasing realistic face, hair, kit crest, and SIUUU / Skyward celebration
         const scorer = sim.players.find((p) => p.id === sim.goalScorerId);
         const sx = scorer ? scorer.x : bx;
         const sz = scorer ? scorer.z : bz;
         const faceYaw = scorer ? scorer.yaw : 0;
-        const sweepAngle = faceYaw + (sim.goalCelebrationTime - 0.85) * 0.52;
-        _camTargetPos.set(sx + Math.sin(sweepAngle) * 2.95, 1.48, sz + Math.cos(sweepAngle) * 2.95);
+        const sweepAngle = faceYaw + (sim.goalCelebrationTime - 1.1) * 0.52;
+        _camTargetPos.set(sx + Math.sin(sweepAngle) * 3.1, 1.48, sz + Math.cos(sweepAngle) * 3.1);
         _camTargetLook.set(sx, 1.32, sz);
         targetFov = 27.5;
       } else if (sim.phase === 'GOAL_REPLAY' && replayFrame) {
-        // 3-Angle TV Broadcast Slow-Mo Replay: Wide Striker -> Low Boot-to-Ball Close-Up -> Behind-Net Goal Cam
         const sideSign = sim.replayGoalTeam === 'user' ? 1 : -1;
-        if (sim.replayTimer > 2.4) {
+        const spectacular =
+          sim.lastGoalShotStyle === 'bicycle' ||
+          sim.lastGoalShotStyle === 'scissor' ||
+          sim.lastGoalShotStyle === 'knuckle';
+        if (sim.replayTimer > 2.5) {
           _camTargetPos.set(
-            replayFrame.ballX - sideSign * 11.5,
-            5.2,
-            replayFrame.ballZ + 12.2
+            replayFrame.ballX - sideSign * (spectacular ? 7.5 : 11.5),
+            spectacular ? 2.8 : 5.2,
+            replayFrame.ballZ + (spectacular ? 8.2 : 12.2)
           );
-          _camTargetLook.set(replayFrame.ballX, 1.05, replayFrame.ballZ);
-          targetFov = 33.5;
-        } else if (sim.replayTimer > 1.2) {
-          _camTargetPos.set(
-            replayFrame.ballX - sideSign * 4.8,
-            1.65,
-            replayFrame.ballZ + 5.6
-          );
+          _camTargetLook.set(replayFrame.ballX, 1.15, replayFrame.ballZ);
+          targetFov = spectacular ? 29.0 : 33.5;
+        } else if (sim.replayTimer > 1.3) {
+          _camTargetPos.set(replayFrame.ballX - sideSign * 4.8, 1.65, replayFrame.ballZ + 5.6);
           _camTargetLook.set(replayFrame.ballX, 0.9, replayFrame.ballZ);
           targetFov = 30.0;
         } else {
-          // Dramatic behind-goal net cam watching ball smash into rippling mesh
           _camTargetPos.set(
             sideSign * (PITCH_HALF_X + 5.2),
             2.45,
@@ -2078,21 +3431,52 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
         const sp = sim.setPiece;
         const goalX = sp.team === 'user' ? PITCH_HALF_X : -PITCH_HALF_X;
         const aimAngle = Math.atan2(goalX - sp.spotX, -sp.spotZ);
-        _camTargetPos.set(
-          sp.spotX - Math.sin(aimAngle) * 7.2,
-          2.55,
-          sp.spotZ - Math.cos(aimAngle) * 7.2
-        );
-        _camTargetLook.set(goalX, 1.15, 0);
-        targetFov = 33.0;
+
+        // Live Broadcast Sideline Cutaways during dead-ball stoppages (Sub Board / Injury Check / Ref Card)
+        if (sim.cutawayTimer > 0.7 && sim.cutawayMode === 'SUB_BOARD') {
+          _camTargetPos.set(3.2, 2.3, -(PITCH_HALF_Z - 4.2));
+          _camTargetLook.set(0, 1.35, -(PITCH_HALF_Z + 2.2));
+          targetFov = 28.0;
+        } else if (sim.cutawayTimer > 0.7 && sim.cutawayMode === 'INJURY_CHECK') {
+          const injP = sim.players.find((pl) => pl.id === sim.cutawayActorId);
+          const ix = injP ? injP.x : sp.spotX;
+          const iz = injP ? injP.z : sp.spotZ;
+          _camTargetPos.set(ix - 3.8, 2.1, iz + 4.4);
+          _camTargetLook.set(ix, 0.95, iz);
+          targetFov = 29.0;
+        } else if (sim.cutawayTimer > 0.7 && sim.cutawayMode === 'REF_ARGUE') {
+          const argP = sim.players.find((pl) => pl.id === sim.cutawayActorId);
+          const ax = argP ? argP.x : sim.referee.x;
+          const az = argP ? argP.z : sim.referee.z;
+          _camTargetPos.set(ax + 2.8, 1.9, az + 4.2);
+          _camTargetLook.set(ax, 1.25, az);
+          targetFov = 28.0;
+        } else if (sp.type === 'CORNER_KICK') {
+          _camTargetPos.set(sp.spotX * 0.74, 10.2, sp.spotZ * 1.15);
+          _camTargetLook.set(goalX - (sp.team === 'user' ? 8 : -8), 1.1, 0);
+          targetFov = 38.0;
+        } else if (sp.type === 'THROW_IN') {
+          const zOut = sp.spotZ < 0 ? -PITCH_HALF_Z - 8.2 : PITCH_HALF_Z + 8.2;
+          _camTargetPos.set(sp.spotX * 0.85, 5.2, zOut);
+          _camTargetLook.set(sp.spotX, 1.1, sp.spotZ * 0.45);
+          targetFov = 35.0;
+        } else {
+          _camTargetPos.set(
+            sp.spotX - Math.sin(aimAngle) * 7.6,
+            2.65,
+            sp.spotZ - Math.cos(aimAngle) * 7.6
+          );
+          _camTargetLook.set(goalX, 1.15, 0);
+          targetFov = 33.0;
+        }
       } else {
-        // Elevated diagonal sideline TV broadcast camera framing LARGE, sharp footballers
         const focusX = activeP ? bx * 0.68 + activeP.x * 0.32 : bx;
         const focusZ = activeP ? bz * 0.7 + activeP.z * 0.3 : bz;
-        const boxZoom = Math.max(0, (Math.abs(bx) - 18) / 34);
-        const leadX = clamp(sim.ball.vx * 0.22, -4.0, 4.0);
-        const leadZ = clamp(sim.ball.vz * 0.14, -2.0, 2.0);
+        const boxZoom = Math.max(0, (Math.abs(bx) - 22) / 42);
+        const leadX = clamp(sim.ball.vx * 0.24, -4.5, 4.5);
+        const leadZ = clamp(sim.ball.vz * 0.16, -2.4, 2.4);
         const ronaldoOnBall = activeP?.profileId === 'ronaldo' && sim.ball.ownerId === activeP.id;
+        const shotDip = sim.shotCamTimer > 0 ? 1.8 : 0;
         const zoomMult =
           cameraDistanceRef.current === 'close'
             ? 0.84
@@ -2100,37 +3484,58 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
             ? 1.18
             : 1.0;
 
-        if (sim.cameraMode === 'TELE_WIDE') {
+        if (sim.cameraMode === 'BEHIND_PLAYER' && activeP) {
+          const attackSign = activeP.team === 'user' ? 1 : -1;
+          const dist = 7.4 * zoomMult;
+          _camTargetPos.set(activeP.x - attackSign * dist, 3.2 * zoomMult, activeP.z * 0.88);
+          _camTargetLook.set(activeP.x + attackSign * 14, 1.15, activeP.z * 0.55 + bz * 0.25);
+          targetFov = 39.0;
+        } else if (sim.cameraMode === 'CLOSE_UP' && activeP) {
           _camTargetPos.set(
-            focusX * 0.58 + leadX * 0.4,
-            16.2 * zoomMult,
-            (34.4 + focusZ * 0.32) * zoomMult
+            activeP.x * 0.92 + leadX * 0.3,
+            3.8 * zoomMult,
+            (activeP.z + 9.2) * zoomMult
           );
-          _camTargetLook.set(focusX * 0.88 + leadX * 0.6, 0.95, focusZ * 0.62 + leadZ * 0.5);
-          targetFov = 36.5;
+          _camTargetLook.set(activeP.x * 0.96 + bx * 0.04, 1.28, activeP.z * 0.9 + bz * 0.1);
+          targetFov = 29.0;
+        } else if (sim.cameraMode === 'TACTICAL_OVERHEAD') {
+          _camTargetPos.set(focusX * 0.42, 34.5 * zoomMult, (37.5 + focusZ * 0.24) * zoomMult);
+          _camTargetLook.set(focusX * 0.76, 0.4, focusZ * 0.48);
+          targetFov = 40.5;
+        } else if (sim.cameraMode === 'GOAL_AREA') {
+          const attackSign = bx >= 0 ? 1 : -1;
+          _camTargetPos.set(attackSign * (PITCH_HALF_X + 11.5), 8.6 * zoomMult, 14.0 * zoomMult);
+          _camTargetLook.set(bx * 0.75 + attackSign * 8, 1.05, bz * 0.5);
+          targetFov = 36.0;
+        } else if (sim.cameraMode === 'TELE_WIDE') {
+          _camTargetPos.set(
+            focusX * 0.62 + leadX * 0.42,
+            18.8 * zoomMult,
+            (39.8 + focusZ * 0.34) * zoomMult
+          );
+          _camTargetLook.set(focusX * 0.9 + leadX * 0.6, 0.95, focusZ * 0.66 + leadZ * 0.5);
+          targetFov = 37.5;
         } else if (sim.cameraMode === 'SIDELINE_LOW') {
-          // Pro Action Close-Up: players occupy ~22% of screen height showcasing every kit & facial detail!
           _camTargetPos.set(
             focusX * 0.85 + leadX * 0.45,
-            (6.6 - boxZoom * 0.8) * zoomMult,
-            (16.2 + focusZ * 0.52 - boxZoom * 1.4) * zoomMult
+            (7.2 - boxZoom * 0.9) * zoomMult,
+            (18.6 + focusZ * 0.54 - boxZoom * 1.6) * zoomMult
           );
           _camTargetLook.set(focusX * 0.98 + leadX * 0.65, 1.18, focusZ * 0.82 + leadZ * 0.5);
-          targetFov = 31.5;
+          targetFov = 32.0;
         } else {
-          // Primary TV BROADCAST: ~2x larger players than before while keeping pitch, teammates & stands in view
           const heroBoost = ronaldoOnBall ? 1.0 : 0.0;
           _camTargetPos.set(
-            focusX * 0.72 + leadX * 0.45,
-            (11.4 - boxZoom * 1.3 - heroBoost * 1.5) * zoomMult,
-            (25.2 + focusZ * 0.42 - boxZoom * 2.2 - heroBoost * 2.6) * zoomMult
+            focusX * 0.74 + leadX * 0.48,
+            (13.2 - boxZoom * 1.5 - heroBoost * 1.6 - shotDip * 0.6) * zoomMult,
+            (29.4 + focusZ * 0.44 - boxZoom * 2.4 - heroBoost * 2.8 - shotDip * 1.2) * zoomMult
           );
           _camTargetLook.set(
             focusX * (0.94 + heroBoost * 0.03) + leadX * 0.65,
             1.08,
             focusZ * (0.76 + heroBoost * 0.03) + leadZ * 0.5
           );
-          targetFov = ronaldoOnBall ? 31.8 : 34.2;
+          targetFov = ronaldoOnBall || shotDip > 0 ? 32.2 : 34.8;
         }
       }
 
@@ -2221,12 +3626,17 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
       }
     };
   }, [
+    activeWeather,
     aiClub,
     aiClubId,
+    aiDisplayName,
+    aiDisplayShort,
     executeHeader,
     executePass,
     executeShoot,
     executeTackle,
+    gameMode,
+    onMatchComplete,
     resetPositions,
     selection.captainId,
     selection.homeKit,
@@ -2236,7 +3646,9 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
     settings.halfDurationSeconds,
     settings.slowMoReplayEnabled,
     settings.varEnabled,
+    setupAttackingFreeKick,
     stadium,
+    triggerSignatureToast,
     userClub,
   ]);
 
@@ -2300,7 +3712,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
       )}
 
       {/* MINIMAL FLOATING EA SPORTS FC BROADCAST SCOREBOARD (TOP-LEFT) */}
-      <div className="pointer-events-none fixed top-[max(10px,env(safe-area-inset-top))] left-[max(12px,env(safe-area-inset-left))] z-30 flex items-center rounded-md overflow-hidden bg-[#080E1D]/78 backdrop-blur-md border border-white/12 shadow-lg">
+      <div className="pointer-events-none fixed top-[max(10px,env(safe-area-inset-top))] left-[max(12px,env(safe-area-inset-left))] z-30 flex items-center rounded-md overflow-hidden bg-[#080E1D]/88 border border-white/12 shadow-lg">
         <div className="flex items-center gap-1.5 pl-2 pr-2.5 py-1.5">
           <span
             className="w-1 h-4 rounded-full shrink-0"
@@ -2317,7 +3729,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
 
         <div className="flex items-center gap-1.5 pl-2.5 pr-2 py-1.5">
           <span className="font-display text-xs sm:text-sm font-bold tracking-wider uppercase text-white">
-            {aiClub.shortCode}
+            {aiDisplayShort}
           </span>
           <span
             className="w-1 h-4 rounded-full shrink-0"
@@ -2325,8 +3737,11 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
           />
         </div>
 
-        <div className="px-2.5 py-1.5 border-l border-white/12 font-mono text-xs sm:text-sm font-semibold text-emerald-400 tabular-nums">
-          {String(matchMinute).padStart(2, '0')}:00
+        <div className="px-2.5 py-1.5 border-l border-white/12 font-mono text-xs sm:text-sm font-semibold text-emerald-400 tabular-nums flex items-center gap-1">
+          <span>{String(matchMinute).padStart(2, '0')}:00</span>
+          {injuryAddedMin > 0 && (
+            <span className="text-[10px] text-amber-300 font-bold">+{injuryAddedMin}&apos;</span>
+          )}
         </div>
       </div>
 
@@ -2335,7 +3750,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
         type="button"
         onClick={handleOpenSettings}
         aria-label="Match Settings"
-        className={`fixed top-[max(10px,env(safe-area-inset-top))] right-[max(12px,env(safe-area-inset-right))] z-30 w-11 h-11 rounded-full bg-[#080E1D]/45 hover:bg-[#080E1D]/80 backdrop-blur-md border border-white/15 text-white/80 hover:text-white transition-all duration-200 flex items-center justify-center shadow-md active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-electric-blue ${
+        className={`fixed top-[max(10px,env(safe-area-inset-top))] right-[max(12px,env(safe-area-inset-right))] z-30 w-11 h-11 rounded-full bg-[#080E1D]/60 hover:bg-[#080E1D]/88 border border-white/15 text-white/80 hover:text-white transition-all duration-200 flex items-center justify-center shadow-md active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-electric-blue ${
           settingsOpen ? 'opacity-0 scale-90 pointer-events-none' : 'opacity-100 scale-100 pointer-events-auto'
         }`}
       >
@@ -2346,9 +3761,46 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
 
       {/* OVERLAY STAGE */}
       <div className="relative flex-1 w-full pointer-events-none">
+        {/* PRE-MATCH MULTI-STAGE BROADCAST INTRO */}
+        {phase === 'INTRO' && (
+          <div className="pointer-events-auto absolute inset-0 z-30 flex flex-col items-center justify-between py-10 px-4">
+            <div className="rounded-lg bg-[#080E1D]/88 border border-electric-blue/60 px-6 py-3 text-center shadow-2xl">
+              <div className="font-label text-xs text-electric-blue uppercase tracking-widest">
+                {introStage === 1
+                  ? `AERIAL EXTERIOR • SPECTATORS ARRIVING AT ${stadium.name}`
+                  : introStage === 2
+                  ? 'STADIUM TUNNEL WALKOUT • IBRAHIM KLASRA FOOTBALL CLUB'
+                  : introStage === 3
+                  ? 'OFFICIAL STARTING LINE-UPS & MATCH OFFICIALS'
+                  : 'CAPTAINS HANDSHAKE & COIN TOSS'}
+              </div>
+              <div className="font-display text-2xl sm:text-4xl italic uppercase text-white tracking-tight mt-0.5">
+                {userClub.name} vs {aiDisplayName}
+              </div>
+              <div className="font-label text-[11px] text-metallic-silver uppercase tracking-wider mt-0.5">
+                Featuring #7 Cristiano Ronaldo vs #10 Lionel Messi · Made by Ibrahim Klasra
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                resetPositions('user');
+                simRef.current.phase = 'KICKOFF';
+                simRef.current.phaseTimer = 0.8;
+                setPhase('KICKOFF');
+                soundFx.playWhistle(true);
+              }}
+              className="px-4 py-2 rounded-md bg-[#080E1D]/88 border border-white/20 text-white font-label text-xs uppercase hover:border-electric-blue cursor-pointer shadow-lg"
+            >
+              Skip Intro
+            </button>
+          </div>
+        )}
+
         {/* Minimal Shot Power Bar */}
         {shotCharge > 0 && (phase === 'LIVE' || phase === 'SET_PIECE') && (
-          <div className="absolute top-14 left-1/2 -translate-x-1/2 z-30 w-32 h-2 rounded-full bg-[#080E1D]/80 border border-white/15 overflow-hidden shadow-md">
+          <div className="absolute top-14 left-1/2 -translate-x-1/2 z-30 w-32 h-2 rounded-full bg-[#080E1D]/88 border border-white/15 overflow-hidden shadow-md">
             <div
               className={`h-full transition-colors ${shotCharge > 0.78 ? 'bg-card-red' : 'bg-electric-blue'}`}
               style={{ width: `${shotCharge * 100}%` }}
@@ -2356,19 +3808,36 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
           </div>
         )}
 
+        {/* Transient Signature Move Toast (Bicycle Kick / Knuckleball / Nutmeg / Chip / Volley) */}
+        {shotStyleToast && phase === 'LIVE' && (
+          <div className="absolute top-20 left-1/2 -translate-x-1/2 z-30 px-4 py-1.5 rounded-md bg-[#080E1D]/90 border border-electric-blue/70 font-display text-sm uppercase italic text-electric-blue shadow-lg">
+            {shotStyleToast}
+          </div>
+        )}
+
+        {/* Non-Intrusive Sideline Cutaway Lower-Third */}
+        {cutawayTag && phase === 'LIVE' && (
+          <div className="fixed top-16 left-[max(12px,env(safe-area-inset-left))] z-20 max-w-xs rounded-md bg-[#080E1D]/88 border-l-4 border-amber-400 px-3 py-2 shadow-xl">
+            <div className="font-label text-[10px] font-bold uppercase text-amber-300 tracking-wider">
+              {cutawayTag.title}
+            </div>
+            <div className="font-body text-xs text-white/90">{cutawayTag.subtitle}</div>
+          </div>
+        )}
+
         {/* VAR BROADCAST OVERLAY */}
         {phase === 'VAR_REVIEW' && varUi && (
-          <div className="absolute top-14 left-1/2 -translate-x-1/2 z-30 w-[86%] max-w-sm rounded-lg bg-[#080E1D]/92 backdrop-blur-md border border-amber-400/70 px-5 py-3 flex flex-col items-center gap-1 shadow-2xl">
+          <div className="absolute top-14 left-1/2 -translate-x-1/2 z-30 w-[86%] max-w-sm rounded-lg bg-[#080E1D]/92 border border-amber-400/70 px-5 py-3 flex flex-col items-center gap-1 shadow-2xl">
             <div className="flex items-center gap-2 text-amber-300">
               <span className="material-symbols-outlined text-xl" aria-hidden="true">gavel</span>
               <span className="font-display text-base uppercase tracking-wider">VAR Review</span>
             </div>
             <div className="font-label text-xs uppercase tracking-wider text-white">
               {varUi.verdict === 'CHECKING'
-                ? varUi.scorerName
+                ? `Checking ${varUi.scorerName}...`
                 : varUi.verdict === 'OFFSIDE'
-                ? 'No Goal — Offside'
-                : 'Goal Stands'}
+                ? 'GOAL DISALLOWED — OFFSIDE'
+                : 'GOAL CONFIRMED'}
             </div>
           </div>
         )}
@@ -2376,37 +3845,50 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
         {/* SLOW-MO 3D GOAL REPLAY & CELEBRATION OVERLAY */}
         {(phase === 'GOAL_REPLAY' || phase === 'GOAL_CELEBRATION') && goalScorerOverlay && (
           <>
-            {phase === 'GOAL_REPLAY' && (
-              <div className="pointer-events-auto fixed top-14 left-[max(12px,env(safe-area-inset-left))] z-30 flex items-center gap-2">
+            <div className="pointer-events-auto fixed top-14 left-[max(12px,env(safe-area-inset-left))] z-30 flex items-center gap-2">
+              {phase === 'GOAL_REPLAY' && (
                 <button
                   type="button"
                   onClick={() => {
                     simRef.current.replayTimer = 0;
                   }}
-                  className="px-3 py-1.5 rounded-md bg-[#080E1D]/85 backdrop-blur-md border border-white/15 text-white font-label text-xs uppercase hover:border-electric-blue cursor-pointer"
+                  className="px-3 py-1.5 rounded-md bg-[#080E1D]/88 border border-white/15 text-white font-label text-xs uppercase hover:border-electric-blue cursor-pointer"
                 >
                   Skip Replay
                 </button>
-              </div>
-            )}
+              )}
+              {phase === 'GOAL_CELEBRATION' && hasReplaySaved && (
+                <button
+                  type="button"
+                  onClick={handleWatchInstantReplay}
+                  className="px-3 py-1.5 rounded-md bg-[#080E1D]/88 border border-amber-400/60 text-amber-200 font-label text-xs uppercase hover:border-amber-300 cursor-pointer flex items-center gap-1"
+                >
+                  <span className="material-symbols-outlined text-sm" aria-hidden="true">replay</span>
+                  <span>Watch Replay</span>
+                </button>
+              )}
+            </div>
 
-            <div className="absolute bottom-3 sm:bottom-6 left-1/2 -translate-x-1/2 z-30 w-[90%] max-w-md rounded-lg bg-[#080E1D]/90 backdrop-blur-md border border-electric-blue/60 px-4 sm:px-5 py-2.5 sm:py-3.5 flex items-center justify-between gap-4 shadow-2xl">
+            <div className="absolute bottom-3 sm:bottom-6 left-1/2 -translate-x-1/2 z-30 w-[92%] max-w-lg rounded-lg bg-[#080E1D]/92 border border-electric-blue/70 px-4 sm:px-5 py-2.5 sm:py-3.5 flex items-center justify-between gap-4 shadow-2xl">
               <div>
-                <div className="font-label text-xs text-electric-blue uppercase tracking-wider">
-                  {goalScorerOverlay.clubName} · {goalScorerOverlay.minute}&apos;
+                <div className="font-label text-[11px] text-amber-300 uppercase tracking-wider font-bold">
+                  {GOAL_BANNER_PRIMARY} · {GOAL_BANNER_SECONDARY}
                 </div>
                 <div className="font-display text-xl sm:text-2xl italic uppercase text-white">
-                  #{goalScorerOverlay.number} {goalScorerOverlay.scorerName}
+                  #{goalScorerOverlay.number} {goalScorerOverlay.scorerName} ({goalScorerOverlay.minute}&apos;)
+                </div>
+                <div className="font-label text-[11px] text-metallic-silver uppercase">
+                  {goalScorerOverlay.clubName} · {stats.userScore} – {stats.aiScore}
                 </div>
               </div>
-              <span className="font-display text-2xl sm:text-3xl italic text-electric-blue">GOAL!</span>
+              <span className="font-display text-2xl sm:text-3xl italic text-electric-blue shrink-0">GOAL!</span>
             </div>
           </>
         )}
 
-        {/* TRANSIENT REFEREE EVENT BANNER (HALFTIME / SET PIECE / OFFSIDE ONLY) */}
-        {bannerText && phase !== 'GOAL_REPLAY' && phase !== 'GOAL_CELEBRATION' && phase !== 'VAR_REVIEW' && (
-          <div className="absolute top-14 left-1/2 -translate-x-1/2 z-20 rounded-md bg-[#080E1D]/85 backdrop-blur-md border border-white/15 px-5 py-2 text-center shadow-lg">
+        {/* TRANSIENT REFEREE EVENT BANNER (HALFTIME / SET PIECE / OFFSIDE / CARDS / SUBS) */}
+        {bannerText && phase !== 'GOAL_REPLAY' && phase !== 'GOAL_CELEBRATION' && phase !== 'VAR_REVIEW' && phase !== 'INTRO' && (
+          <div className="absolute top-14 left-1/2 -translate-x-1/2 z-20 rounded-md bg-[#080E1D]/88 border border-white/15 px-5 py-2 text-center shadow-lg">
             <div className="font-display text-base sm:text-lg uppercase italic text-white">
               {bannerText.title}
             </div>
@@ -2418,11 +3900,11 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
 
         {/* FULL TIME MATCH REPORT MODAL */}
         {phase === 'FULLTIME' && (
-          <div className="pointer-events-auto absolute inset-0 z-40 bg-[#080E1D]/90 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+          <div className="pointer-events-auto absolute inset-0 z-40 bg-[#080E1D]/92 flex items-center justify-center p-4 overflow-y-auto">
             <div className="w-full max-w-xl rounded-xl bg-[#191F2F] border border-white/15 p-4 sm:p-6 flex flex-col gap-3 sm:gap-5 my-auto shadow-2xl">
               <div className="text-center flex flex-col gap-1">
                 <span className="font-label text-xs text-electric-blue uppercase tracking-widest">
-                  Full Time · {stadium.name}
+                  Full Time · {stadium.name} · IBRAHIM KLASRA FC
                 </span>
                 <div className="flex items-center justify-center gap-6 py-2">
                   <div className="text-right">
@@ -2432,12 +3914,12 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
                     {stats.userScore} – {stats.aiScore}
                   </div>
                   <div className="text-left">
-                    <div className="font-display text-xl uppercase text-white">{aiClub.name}</div>
+                    <div className="font-display text-xl uppercase text-white">{aiDisplayName}</div>
                   </div>
                 </div>
               </div>
 
-              <div className="rounded-lg bg-[#151B2B] border border-white/10 p-4 flex flex-col gap-2.5 text-sm">
+              <div className="rounded-lg bg-[#151B2B] border border-white/10 p-4 flex flex-col gap-2 text-sm">
                 {[
                   { label: 'Possession', left: `${userPossPct}%`, right: `${aiPossPct}%` },
                   {
@@ -2446,7 +3928,9 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
                     right: `${stats.aiShots} (${stats.aiOnTarget})`,
                   },
                   { label: 'Passes Completed', left: stats.userPasses, right: stats.aiPasses },
+                  { label: 'Corners', left: stats.userCorners, right: stats.aiCorners },
                   { label: 'Tackles / Fouls', left: `${stats.userTackles} / ${stats.userFouls}`, right: `${stats.aiTackles} / ${stats.aiFouls}` },
+                  { label: 'Cards (Yellow / Red)', left: `${stats.userYellowCards}Y / ${stats.userRedCards}R`, right: `${stats.aiYellowCards}Y / ${stats.aiRedCards}R` },
                   { label: 'VAR Checks / Offsides', left: stats.varChecks, right: stats.offsides },
                 ].map((row) => (
                   <div key={row.label} className="grid grid-cols-3 items-center text-center">
@@ -2457,21 +3941,33 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
                 ))}
               </div>
 
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-2.5">
+                {hasReplaySaved && (
+                  <button
+                    type="button"
+                    onClick={handleWatchInstantReplay}
+                    className="px-4 py-3 rounded-lg bg-amber-500/20 border border-amber-400/60 text-amber-200 font-label text-xs uppercase hover:bg-amber-500/30 cursor-pointer flex items-center gap-1.5"
+                  >
+                    <span className="material-symbols-outlined text-base" aria-hidden="true">replay</span>
+                    <span>Watch Replay</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={onExitToMenu}
                   className="px-5 py-3 rounded-lg bg-[#242A3A] border border-white/12 text-white font-label text-sm uppercase hover:border-electric-blue cursor-pointer"
                 >
-                  Main Menu
+                  {selection.activeCareerFixtureId ? 'Career Hub' : 'Main Menu'}
                 </button>
-                <button
-                  type="button"
-                  onClick={initNewMatch}
-                  className="flex-1 py-3 rounded-lg bg-electric-blue text-dark-on-primary-container font-headline text-sm uppercase hover:brightness-110 cursor-pointer"
-                >
-                  Play Again
-                </button>
+                {!selection.activeCareerFixtureId && (
+                  <button
+                    type="button"
+                    onClick={initNewMatch}
+                    className="flex-1 py-3 rounded-lg bg-electric-blue text-dark-on-primary-container font-headline text-sm uppercase hover:brightness-110 cursor-pointer"
+                  >
+                    Play Again
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -2606,7 +4102,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
                       return;
                     }
                     const p = sim.players.find((pl) => pl.id === sim.activeUserId);
-                    if (p && sim.ball.ownerId === p.id) {
+                    if (p && (sim.ball.ownerId === p.id || (!sim.ball.ownerId && sim.ball.y >= 0.25 && distXZ(p.x, p.z, sim.ball.x, sim.ball.z) < 2.65))) {
                       sim.shootCharging = true;
                       sim.shootChargeVal = 0.38;
                     } else if (p && !executeHeader(p, true, sim.joystick.dz)) {
@@ -2620,7 +4116,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
                         const taker = sim.players.find((pl) => pl.id === sim.setPiece?.takerId);
                         if (taker) {
                           sim.ball.ownerId = taker.id;
-                          executeShoot(taker, clamp(sim.shootChargeVal, 0.55, 1.0), sim.joystick.dz);
+                          executeShoot(taker, clamp(sim.shootChargeVal, 0.35, 1.0), sim.joystick.dz, true);
                           sim.setPiece = null;
                           sim.phase = 'LIVE';
                           setPhase('LIVE');
@@ -2628,7 +4124,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
                         }
                       } else {
                         const p = sim.players.find((pl) => pl.id === sim.activeUserId);
-                        if (p && sim.ball.ownerId === p.id) {
+                        if (p) {
                           executeShoot(p, sim.shootChargeVal, sim.joystick.dz);
                         }
                       }
@@ -2659,11 +4155,17 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
         isPaused={manualPaused || phase === 'PAUSED'}
         settings={settings}
         cameraMode={cameraMode}
+        weatherOverride={selection.weatherOverride ?? 'auto'}
+        benchPlayers={benchPlayers}
+        hasReplayAvailable={hasReplaySaved}
         onClose={handleCloseSettings}
         onPauseMatch={handlePauseMatch}
         onResumeMatch={handleResumeMatch}
+        onWatchInstantReplay={handleWatchInstantReplay}
         onUpdateSettings={onUpdateSettings}
         onChangeCameraMode={setCameraMode}
+        onChangeWeather={(weather) => onUpdateSelection({ weatherOverride: weather })}
+        onMakeSubstitution={handleMakeSubstitution}
         onToggleSound={onToggleSound}
         onExitToMenu={onExitToMenu}
       />

@@ -64,7 +64,7 @@ export const TopBroadcastHeader: React.FC<TopBroadcastHeaderProps> = ({
             </span>
           </div>
           <p className="font-label text-label-sm text-dark-on-surface-variant uppercase tracking-widest">
-            Android Mobile • Desktop • Offline PWA
+            IBRAHIM KLASRA FOOTBALL CLUB • MADE BY IBRAHIM KLASRA
           </p>
         </div>
       </div>
@@ -87,7 +87,7 @@ export const TopBroadcastHeader: React.FC<TopBroadcastHeaderProps> = ({
             swap_horiz
           </span>
           <span className="font-label text-label-sm uppercase whitespace-nowrap">
-            Switch: Manual Only
+            Switch: {settings.switchMode === 'manual_only' ? 'Manual Only' : 'Smart + Manual'}
           </span>
         </div>
       </div>
@@ -117,6 +117,8 @@ export const TopBroadcastHeader: React.FC<TopBroadcastHeaderProps> = ({
               ? 'bg-dark-tertiary/15 border-dark-tertiary text-dark-tertiary'
               : offlineState === 'ready'
               ? 'bg-pitch-green/15 border-pitch-green/60 text-pitch-green'
+              : offlineState === 'error'
+              ? 'bg-card-red/15 border-card-red/60 text-card-red'
               : 'bg-dark-surface-container border-dark-outline-variant text-metallic-silver'
           }`}
           title={
@@ -124,17 +126,27 @@ export const TopBroadcastHeader: React.FC<TopBroadcastHeaderProps> = ({
               ? 'Playing offline from cached game assets'
               : offlineState === 'ready'
               ? 'Full 3D game downloaded & ready for offline play'
+              : offlineState === 'error'
+              ? 'Offline pack download incomplete — retry from Main Menu'
               : 'Connected online — download game pack for full offline play'
           }
         >
           <span className="material-symbols-outlined text-base" aria-hidden="true">
-            {!isOnline ? 'cloud_off' : offlineState === 'ready' ? 'offline_pin' : 'wifi'}
+            {!isOnline
+              ? 'cloud_off'
+              : offlineState === 'ready'
+              ? 'offline_pin'
+              : offlineState === 'error'
+              ? 'error_outline'
+              : 'wifi'}
           </span>
           <span className="font-label text-label-sm uppercase">
             {!isOnline
               ? 'Offline Play'
               : offlineState === 'ready'
               ? 'Offline Ready'
+              : offlineState === 'error'
+              ? 'Retry Offline'
               : isInstalled
               ? 'App Installed'
               : 'Online'}

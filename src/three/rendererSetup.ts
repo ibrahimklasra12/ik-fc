@@ -3,9 +3,9 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { GraphicsQuality } from '../types/game';
+import { GraphicsQuality, WeatherMode } from '../types/game';
 
-export type GraphicsTier = 'ultra' | 'high' | 'medium' | 'software';
+export type GraphicsTier = 'ultra' | 'high' | 'medium' | 'low' | 'software';
 
 export interface RendererSetupResult {
   renderer: THREE.WebGLRenderer;
@@ -43,32 +43,46 @@ function detectMobileGpu(): boolean {
 
 function buildStadiumEnvironmentTexture(
   renderer: THREE.WebGLRenderer,
-  weather: 'clear_night' | 'crisp_evening' | 'rain_night'
+  weather: WeatherMode
 ): THREE.WebGLRenderTarget {
   const envScene = new THREE.Scene();
   const disposables: { dispose: () => void }[] = [];
 
+  const isDay = weather === 'clear_day' || weather === 'cloudy_day';
   const zenithHex =
-    weather === 'crisp_evening' ? 0x163160 : weather === 'rain_night' ? 0x0a1322 : 0x0b1a36;
+    weather === 'clear_day'
+      ? 0x3b82f6
+      : weather === 'cloudy_day'
+      ? 0x64748b
+      : weather === 'crisp_evening'
+      ? 0x163160
+      : weather === 'rain_night'
+      ? 0x0a1322
+      : 0x0b1a36;
   const horizonHex =
-    weather === 'crisp_evening' ? 0x456ba1 : weather === 'rain_night' ? 0x22364f : 0x1b345c;
+    weather === 'clear_day'
+      ? 0xbae6fd
+      : weather === 'cloudy_day'
+      ? 0xcbd5e1
+      : weather === 'crisp_evening'
+      ? 0x456ba1
+      : weather === 'rain_night'
+      ? 0x22364f
+      : 0x1b345c;
 
   envScene.background = new THREE.Color(zenithHex);
 
-  // Sky hemisphere & turf bounce light
-  const hemi = new THREE.HemisphereLight(horizonHex, 0x165a34, 1.35);
+  const hemi = new THREE.HemisphereLight(horizonHex, isDay ? 0x25703e : 0x165a34, isDay ? 1.85 : 1.35);
   envScene.add(hemi);
 
-  // Turf bounce disc below
   const turfGeo = new THREE.CircleGeometry(42, 32);
-  const turfMat = new THREE.MeshBasicMaterial({ color: 0x1a5f39 });
+  const turfMat = new THREE.MeshBasicMaterial({ color: isDay ? 0x217a45 : 0x1a5f39 });
   disposables.push(turfGeo, turfMat);
   const turfDisc = new THREE.Mesh(turfGeo, turfMat);
   turfDisc.rotation.x = -Math.PI / 2;
   turfDisc.position.y = -4;
   envScene.add(turfDisc);
 
-  // Horizon stadium halo ring
   const haloGeo = new THREE.CylinderGeometry(36, 36, 8, 32, 1, true);
   const haloMat = new THREE.MeshBasicMaterial({
     color: horizonHex,
@@ -79,11 +93,17 @@ function buildStadiumEnvironmentTexture(
   haloMesh.position.y = 4;
   envScene.add(haloMesh);
 
-  // Four stadium floodlight reflection panels for crisp metallic/boot/skin speculars
   const panelGeo = new THREE.PlaneGeometry(14, 7);
-  const floodColor = weather === 'crisp_evening' ? 0xfff3de : 0xeef6ff;
+  const floodColor =
+    weather === 'clear_day'
+      ? 0xfff4d4
+      : weather === 'cloudy_day'
+      ? 0xe2e8f0
+      : weather === 'crisp_evening'
+      ? 0xfff3de
+      : 0xeef6ff;
   const panelMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(floodColor).multiplyScalar(3.8),
+    color: new THREE.Color(floodColor).multiplyScalar(isDay ? 2.6 : 3.8),
     side: THREE.DoubleSide,
   });
   disposables.push(panelGeo, panelMat);
@@ -100,10 +120,9 @@ function buildStadiumEnvironmentTexture(
     envScene.add(p);
   });
 
-  // Cool LED perimeter reflection ribbon
   const ledGeo = new THREE.CylinderGeometry(30, 30, 1.4, 32, 1, true);
   const ledMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(0x1f87ff).multiplyScalar(1.4),
+    color: new THREE.Color(0x1f87ff).multiplyScalar(isDay ? 0.9 : 1.4),
     side: THREE.BackSide,
   });
   disposables.push(ledGeo, ledMat);
@@ -114,7 +133,6 @@ function buildStadiumEnvironmentTexture(
   const pmremGenerator = new THREE.PMREMGenerator(renderer);
   const envTarget = pmremGenerator.fromScene(envScene, 0.035);
   pmremGenerator.dispose();
-  disposables.push();
   disposables.forEach((d) => d.dispose());
 
   return envTarget;
@@ -124,7 +142,7 @@ export function createStadiumRenderer(
   container: HTMLElement,
   scene: THREE.Scene,
   camera?: THREE.Camera,
-  weather: 'clear_night' | 'crisp_evening' | 'rain_night' = 'clear_night',
+  weather: WeatherMode = 'clear_night',
   qualityPreset: GraphicsQuality = 'auto'
 ): RendererSetupResult {
   const isSoftwareGl = detectSoftwareWebGL();
@@ -133,13 +151,13 @@ export function createStadiumRenderer(
   const height = Math.max(container.clientHeight || window.innerHeight, 240);
 
   const renderer = new THREE.WebGLRenderer({
-    antialias: !isSoftwareGl,
+    antialias: !isSoftwareGl && qualityPreset !== 'low',
     powerPreference: 'high-performance',
   });
 
   let currentTier: GraphicsTier = isSoftwareGl
     ? 'software'
-    : qualityPreset === 'ultra' || qualityPreset === 'high' || qualityPreset === 'medium'
+    : qualityPreset === 'ultra' || qualityPreset === 'high' || qualityPreset === 'medium' || qualityPreset === 'low'
     ? qualityPreset
     : isMobileGpu
     ? 'medium'
@@ -147,7 +165,7 @@ export function createStadiumRenderer(
 
   const getTargetDpr = (tier: GraphicsTier) => {
     const dpr = window.devicePixelRatio || 1;
-    if (tier === 'software') return 1;
+    if (tier === 'software' || tier === 'low') return 1;
     if (tier === 'medium') return Math.min(dpr, 1.25);
     if (tier === 'high') return Math.min(dpr, 1.5);
     return Math.min(dpr, 1.85);
@@ -157,8 +175,9 @@ export function createStadiumRenderer(
   renderer.setPixelRatio(getTargetDpr(currentTier));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = weather === 'crisp_evening' ? 1.14 : 1.12;
-  renderer.shadowMap.enabled = !isSoftwareGl;
+  renderer.toneMappingExposure =
+    weather === 'clear_day' ? 1.05 : weather === 'cloudy_day' ? 1.08 : weather === 'crisp_evening' ? 1.14 : 1.12;
+  renderer.shadowMap.enabled = !isSoftwareGl && currentTier !== 'low';
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
   renderer.domElement.style.display = 'block';
@@ -168,9 +187,8 @@ export function createStadiumRenderer(
 
   const envTarget = buildStadiumEnvironmentTexture(renderer, weather);
   scene.environment = envTarget.texture;
-  scene.environmentIntensity = 0.85;
+  scene.environmentIntensity = weather === 'clear_day' || weather === 'cloudy_day' ? 0.92 : 0.85;
 
-  // Setup post-processing pipeline with MSAA + calibrated broadcast floodlight bloom on desktop GPU
   let composer: EffectComposer | null = null;
   let renderPass: RenderPass | null = null;
   let bloomPass: UnrealBloomPass | null = null;
@@ -193,7 +211,7 @@ export function createStadiumRenderer(
 
     bloomPass = new UnrealBloomPass(
       new THREE.Vector2(Math.floor(width * 0.5), Math.floor(height * 0.5)),
-      0.22, // Subtle broadcast floodlight glow without washing pitch/kits
+      weather === 'clear_day' ? 0.14 : 0.22,
       0.42,
       0.94
     );
@@ -203,7 +221,6 @@ export function createStadiumRenderer(
     composer.addPass(outputPass);
   }
 
-  // Rolling FPS adaptive quality watchdog
   let dtAccumulator = 0;
   let frameSamples = 0;
   let slowWindows = 0;
@@ -225,7 +242,7 @@ export function createStadiumRenderer(
   };
 
   const reportFrameDt = (dt: number): GraphicsTier => {
-    if (currentTier === 'software' || currentTier === 'medium') return currentTier;
+    if (currentTier === 'software' || currentTier === 'low' || currentTier === 'medium') return currentTier;
     dtAccumulator += dt;
     frameSamples += 1;
     if (frameSamples >= 75) {
@@ -234,7 +251,6 @@ export function createStadiumRenderer(
       frameSamples = 0;
 
       if (avgDt > 0.03) {
-        // Below ~33 FPS sustained -> step down tier cleanly
         slowWindows += 1;
         if (slowWindows >= 2) {
           slowWindows = 0;
