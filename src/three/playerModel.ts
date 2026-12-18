@@ -1423,6 +1423,7 @@ export function createActivePlayerIndicator(): ActiveIndicatorHandle {
   let currentNumber = 7;
   let currentShortName = 'PLAYER';
   let popBoost = 0;
+  let needsSnap = false;
 
   const redrawLabel = (number: number, shortName: string) => {
     const toneCss = activeTone === 'yellow' ? YELLOW_CSS : RED_CSS;
@@ -1452,11 +1453,15 @@ export function createActivePlayerIndicator(): ActiveIndicatorHandle {
   };
 
   const setPlayerLabel = (number: number, shortName: string) => {
+    const playerChanged = currentNumber !== number || currentShortName !== shortName;
     const key = `#${number} ${shortName} ${activeTone}`;
     currentNumber = number;
     currentShortName = shortName;
     if (key === currentLabel) return;
     currentLabel = key;
+    if (playerChanged) {
+      needsSnap = true;
+    }
     popBoost = 0.38;
     redrawLabel(number, shortName);
   };
@@ -1487,10 +1492,11 @@ export function createActivePlayerIndicator(): ActiveIndicatorHandle {
     group.visible = visible;
     if (!visible) return;
 
-    if (!initialized) {
+    if (!initialized || needsSnap) {
       curX = targetX;
       curZ = targetZ;
       initialized = true;
+      needsSnap = false;
     } else {
       curX = THREE.MathUtils.damp(curX, targetX, 24, dt);
       curZ = THREE.MathUtils.damp(curZ, targetZ, 24, dt);
@@ -1594,6 +1600,7 @@ export interface AnimationInput {
   celebrationTime?: number;
   interaction?: PlayerInteraction | null;
   interactionTime?: number;
+  lookAtAngle?: number;
 }
 
 function transitionLocomotion(rig: PlayerRig, next: LocomotionState, fadeSec = 0.14) {
@@ -2091,6 +2098,14 @@ export function animatePlayerRig(rig: PlayerRig, anim: AnimationInput) {
       // Ball-carrier eyes scanning space slightly while keeping compact dribble posture
       rotateParentSpace(b.spine, _axisX, 0.06);
       rotateParentSpace(b.head, _axisY, Math.sin(anim.elapsed * 3.1 + anim.phaseOffset) * 0.14);
+    } else if (
+      !anim.isDribbling &&
+      !anim.interaction &&
+      anim.lookAtAngle !== undefined &&
+      Math.abs(anim.lookAtAngle) > 0.04
+    ) {
+      // Off-ball teammate visually tracks the ball carrier while running/supporting
+      rotateParentSpace(b.head, _axisY, clampVal(anim.lookAtAngle, -0.72, 0.72));
     }
     if (isRonaldo) {
       rotateParentSpace(b.spine2, _axisX, anim.isSprinting ? -0.14 : -0.08);
@@ -2111,7 +2126,11 @@ export function animatePlayerRig(rig: PlayerRig, anim: AnimationInput) {
     } else {
       const breath = Math.sin(anim.elapsed * 2.4 + anim.phaseOffset);
       rotateParentSpace(b.spine2, _axisX, breath * 0.025);
-      rotateParentSpace(b.head, _axisY, Math.sin(anim.elapsed * 1.1 + anim.phaseOffset) * 0.06);
+      const headLook =
+        !anim.interaction && anim.lookAtAngle !== undefined
+          ? clampVal(anim.lookAtAngle, -0.75, 0.75)
+          : Math.sin(anim.elapsed * 1.1 + anim.phaseOffset) * 0.06;
+      rotateParentSpace(b.head, _axisY, headLook);
     }
   }
 }

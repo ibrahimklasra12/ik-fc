@@ -82,6 +82,7 @@ export interface StadiumProfile {
 
 export interface GameSettings {
   switchMode: SwitchMode;
+  autoPlayerControl: boolean;
   halfDurationSeconds: 60 | 90 | 150;
   difficulty: DifficultyLevel;
   varEnabled: boolean;

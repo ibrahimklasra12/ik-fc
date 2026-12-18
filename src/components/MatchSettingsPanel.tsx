@@ -343,27 +343,36 @@ export const MatchSettingsPanel: React.FC<MatchSettingsPanelProps> = ({
               )}
             </div>
 
-            {/* Player Switching Mode */}
+            {/* Auto Player Control Mode */}
             <div className="flex flex-col gap-1.5">
-              <span className="font-label text-xs font-semibold text-metallic-silver">
-                Player Switching
-              </span>
+              <div className="flex items-center justify-between">
+                <span className="font-label text-xs font-semibold text-metallic-silver">
+                  Auto Player Control
+                </span>
+                <span className="font-label text-[10px] text-metallic-silver">
+                  {settings.autoPlayerControl ?? settings.switchMode !== 'manual_only'
+                    ? 'Auto-select ball receiver'
+                    : 'Manual PLAYER SWITCH only'}
+                </span>
+              </div>
               <div className="grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-white/6 border border-white/10">
                 {[
-                  { id: 'manual_auto' as const, label: 'Smart + Manual' },
-                  { id: 'manual_only' as const, label: 'Manual Only' },
+                  { enabled: true, label: 'ON' },
+                  { enabled: false, label: 'OFF' },
                 ].map((opt) => {
-                  const active =
-                    opt.id === 'manual_only'
-                      ? settings.switchMode === 'manual_only'
-                      : settings.switchMode !== 'manual_only';
+                  const isAutoEnabled =
+                    settings.autoPlayerControl ?? settings.switchMode !== 'manual_only';
+                  const active = isAutoEnabled === opt.enabled;
                   return (
                     <button
-                      key={opt.id}
+                      key={String(opt.enabled)}
                       type="button"
                       onClick={() => {
                         soundFx.playClick();
-                        onUpdateSettings({ switchMode: opt.id });
+                        onUpdateSettings({
+                          autoPlayerControl: opt.enabled,
+                          switchMode: opt.enabled ? 'manual_auto' : 'manual_only',
+                        });
                       }}
                       className={`py-1.5 px-2 rounded-md font-label text-xs font-semibold transition-colors cursor-pointer ${
                         active ? 'bg-electric-blue text-[#002843]' : 'text-metallic-silver hover:text-white'

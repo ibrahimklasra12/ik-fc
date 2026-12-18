@@ -437,6 +437,7 @@ export const STADIUMS: StadiumProfile[] = [
 
 export const DEFAULT_SETTINGS: GameSettings = {
   switchMode: 'manual_auto',
+  autoPlayerControl: true,
   halfDurationSeconds: 90,
   difficulty: 'world_class',
   varEnabled: true,

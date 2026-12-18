@@ -116,35 +116,37 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             </div>
           </div>
 
-          {/* Player Switching */}
+          {/* Auto Player Control */}
           <div className="flex flex-col gap-gutter-sm">
             <label className="font-label text-label-sm text-metallic-silver uppercase tracking-wider">
-              Player Switching Mode
+              Auto Player Control
             </label>
             <div className="grid grid-cols-2 gap-gutter-sm">
               {([
                 {
-                  id: 'manual_auto' as const,
-                  label: 'Smart + Manual',
-                  desc: 'Auto-assists onto your teammate receiving the ball or closest to loose balls, plus Q / PLAYER SWITCH anytime.',
+                  enabled: true,
+                  label: 'ON (Auto Control)',
+                  desc: 'Automatically select the teammate who receives or controls the ball. Manual Q / PLAYER SWITCH always active.',
                 },
                 {
-                  id: 'manual_only' as const,
-                  label: 'Manual Only',
-                  desc: 'Strict manual lock. Selected player never changes automatically—switch exclusively with Q or PLAYER SWITCH.',
+                  enabled: false,
+                  label: 'OFF (Manual Lock)',
+                  desc: 'Keep the manually selected player until you press Q or PLAYER SWITCH.',
                 },
               ]).map((mode) => {
-                const active =
-                  mode.id === 'manual_only'
-                    ? settings.switchMode === 'manual_only'
-                    : settings.switchMode !== 'manual_only';
+                const isAutoEnabled =
+                  settings.autoPlayerControl ?? settings.switchMode !== 'manual_only';
+                const active = isAutoEnabled === mode.enabled;
                 return (
                   <button
-                    key={mode.id}
+                    key={String(mode.enabled)}
                     type="button"
                     onClick={() => {
                       soundFx.playClick();
-                      onUpdateSettings({ switchMode: mode.id });
+                      onUpdateSettings({
+                        autoPlayerControl: mode.enabled,
+                        switchMode: mode.enabled ? 'manual_auto' : 'manual_only',
+                      });
                     }}
                     className={`rounded-md p-gutter-md border text-left transition-colors cursor-pointer ${
                       active

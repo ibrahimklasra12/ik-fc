@@ -110,6 +110,7 @@ interface SimPlayer {
   skillExitBoost: number;
   wrongFootTimer: number;
   feintLean: number;
+  lookAtAngle: number;
   interaction: PlayerInteraction | null;
   interactionTimer: number;
   tackleTimer: number;
@@ -205,6 +206,169 @@ function distXZ(x1: number, z1: number, x2: number, z2: number) {
   return Math.hypot(x2 - x1, z2 - z1);
 }
 
+function pointToSegmentInfo(
+  px: number,
+  pz: number,
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number
+): { dist: number; t: number } {
+  const vx = bx - ax;
+  const vz = bz - az;
+  const lenSq = vx * vx + vz * vz;
+  if (lenSq < 0.0001) return { dist: Math.hypot(px - ax, pz - az), t: 0 };
+  const t = clamp(((px - ax) * vx + (pz - az) * vz) / lenSq, 0, 1);
+  const cx = ax + vx * t;
+  const cz = az + vz * t;
+  return { dist: Math.hypot(px - cx, pz - cz), t };
+}
+
+interface PassDecision {
+  target: SimPlayer;
+  tx: number;
+  tz: number;
+  score: number;
+  isThrough: boolean;
+}
+
+function evaluateBestPassOption(
+  actor: SimPlayer,
+  players: SimPlayer[],
+  ballX: number,
+  activeUserId: string
+): PassDecision | null {
+  const attackSign = actor.team === 'user' ? 1 : -1;
+  const opponents = players.filter((p) => p.team !== actor.team && !p.sentOff);
+  const oppByGoal = [...opponents].sort((a, b) => (attackSign === 1 ? b.x - a.x : a.x - b.x));
+  const secondLastOppX = oppByGoal[1]?.x ?? attackSign * PITCH_HALF_X;
+
+  let best: PassDecision | null = null;
+
+  for (const mate of players) {
+    if (mate.team !== actor.team || mate.id === actor.id || mate.sentOff) continue;
+    const d = distXZ(actor.x, actor.z, mate.x, mate.z);
+    if (d < 4.2 || d > 54) continue;
+
+    let nearestOppToMate = Infinity;
+    let laneClearance = Infinity;
+    for (const opp of opponents) {
+      const dm = distXZ(opp.x, opp.z, mate.x, mate.z);
+      if (dm < nearestOppToMate) nearestOppToMate = dm;
+      const seg = pointToSegmentInfo(opp.x, opp.z, actor.x, actor.z, mate.x, mate.z);
+      if (seg.t > 0.08 && seg.dist < laneClearance) {
+        laneClearance = seg.dist;
+      }
+    }
+
+    // Avoid offside traps on forward passes
+    const offsideViolation =
+      mate.role !== 'GK' &&
+      mate.x * attackSign > 1.5 &&
+      mate.x * attackSign > ballX * attackSign + 1.0 &&
+      mate.x * attackSign > secondLastOppX * attackSign + 0.35;
+    if (offsideViolation) continue;
+
+    // Check open ahead pocket for through-balls
+    const aheadX = clamp(mate.x + attackSign * 6.5, -PITCH_HALF_X + 4, PITCH_HALF_X - 4);
+    const spaceAhead = !opponents.some((o) => distXZ(o.x, o.z, aheadX, mate.z) < 4.6);
+    const isForwardRun = (mate.x - actor.x) * attackSign > 3.5 && mate.vx * attackSign > 1.4;
+    const isThrough = mate.role !== 'GK' && spaceAhead && isForwardRun && laneClearance > 1.75;
+
+    const laneScore =
+      laneClearance < 1.65 && d < 28 ? -42 + laneClearance * 12 : Math.min(laneClearance, 7.5) * 3.1;
+    const openScore = Math.min(nearestOppToMate, 11) * 2.2 - (nearestOppToMate < 2.2 ? 15 : 0);
+    const progScore = (mate.x - actor.x) * attackSign * 0.95;
+    const gkPenalty =
+      mate.role === 'GK' ? (actor.x * attackSign < -16 ? -4 : -34) : 0;
+    const userPriority =
+      actor.team === 'user' &&
+      mate.id === activeUserId &&
+      laneClearance >= 1.6 &&
+      nearestOppToMate >= 2.3
+        ? (mate.x - actor.x) * attackSign > -4
+          ? 12.5
+          : 5.0
+        : 0;
+    const throughBonus = isThrough ? 9.5 : 0;
+
+    const totalScore = laneScore + openScore + progScore + gkPenalty + userPriority + throughBonus;
+    if (!best || totalScore > best.score) {
+      const leadX = isThrough ? attackSign * 4.4 + mate.vx * 0.34 : mate.vx * 0.25;
+      const leadZ = isThrough ? mate.vz * 0.34 : mate.vz * 0.24;
+      best = {
+        target: mate,
+        tx: clamp(mate.x + leadX, -PITCH_HALF_X + 2.5, PITCH_HALF_X - 2.5),
+        tz: clamp(mate.z + leadZ, -PITCH_HALF_Z + 2.0, PITCH_HALF_Z - 2.0),
+        score: totalScore,
+        isThrough,
+      };
+    }
+  }
+
+  return best;
+}
+
+function evaluateSmartShotOption(
+  actor: SimPlayer,
+  players: SimPlayer[]
+): { power: number; aimDz: number } | null {
+  const attackSign = actor.team === 'user' ? 1 : -1;
+  const targetGoalX = attackSign * (PITCH_HALF_X + 0.5);
+  const distToGoal = distXZ(actor.x, actor.z, targetGoalX, 0);
+  if (distToGoal > 26.5 || Math.abs(actor.z) > 20.5) return null;
+
+  const oppGk = players.find((p) => p.team !== actor.team && p.role === 'GK');
+  const cornerZ = oppGk && oppGk.z > 0.25 ? -GOAL_HALF_W * 0.65 : GOAL_HALF_W * 0.65;
+
+  let blockers = 0;
+  for (const opp of players) {
+    if (opp.team === actor.team || opp.role === 'GK' || opp.sentOff) continue;
+    const seg = pointToSegmentInfo(opp.x, opp.z, actor.x, actor.z, targetGoalX, cornerZ);
+    if (seg.t > 0.04 && seg.t < 0.85 && seg.dist < 1.55) {
+      blockers += 1;
+    }
+  }
+
+  if (blockers > 1 || (blockers === 1 && distToGoal > 16.5)) return null;
+  const power = clamp(0.56 + (distToGoal / 34) * 0.34, 0.56, 0.92);
+  return {
+    power,
+    aimDz: clamp(cornerZ / GOAL_HALF_W, -0.92, 0.92),
+  };
+}
+
+function computeSmartDribbleVector(
+  actor: SimPlayer,
+  players: SimPlayer[],
+  attackSign: 1 | -1
+): { dx: number; dz: number; pressured: boolean } {
+  const goalX = attackSign * PITCH_HALF_X;
+  let vx = (goalX - actor.x) * 0.08;
+  let vz = -actor.z * 0.045;
+  const normBase = Math.max(0.1, Math.hypot(vx, vz));
+  vx /= normBase;
+  vz /= normBase;
+
+  let pressured = false;
+  for (const opp of players) {
+    if (opp.team === actor.team || opp.sentOff) continue;
+    const d = distXZ(actor.x, actor.z, opp.x, opp.z);
+    if (d < 7.2 && d > 0.05) {
+      if (d < 3.6) pressured = true;
+      const weight = ((7.2 - d) / 7.2) * 1.45;
+      vx += ((actor.x - opp.x) / d) * weight;
+      vz += ((actor.z - opp.z) / d) * weight;
+    }
+  }
+  // Keep away from sidelines while dribbling
+  if (Math.abs(actor.z) > PITCH_HALF_Z - 6) {
+    vz += (actor.z > 0 ? -1 : 1) * 0.85;
+  }
+  const n = Math.max(0.1, Math.hypot(vx, vz));
+  return { dx: vx / n, dz: vz / n, pressured };
+}
+
 function buildTeamEntities(
   clubId: 'real_madrid' | 'fc_barcelona',
   team: 'user' | 'ai',
@@ -289,6 +453,7 @@ function buildTeamEntities(
       skillExitBoost: 0,
       wrongFootTimer: 0,
       feintLean: 0,
+      lookAtAngle: 0,
       interaction: null,
       interactionTimer: 0,
       tackleTimer: 0,
@@ -334,10 +499,12 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
   useEffect(() => {
     cameraDistanceRef.current = settings.cameraDistance;
   }, [settings.cameraDistance]);
-  const switchModeRef = useRef(settings.switchMode);
+  const isAutoPlayerControl =
+    settings.autoPlayerControl ?? settings.switchMode !== 'manual_only';
+  const autoPlayerControlRef = useRef(isAutoPlayerControl);
   useEffect(() => {
-    switchModeRef.current = settings.switchMode;
-  }, [settings.switchMode]);
+    autoPlayerControlRef.current = isAutoPlayerControl;
+  }, [isAutoPlayerControl]);
 
   const userClub = CLUBS[selection.userClub];
   const aiClubId = selection.userClub === 'real_madrid' ? 'fc_barcelona' : 'real_madrid';
@@ -493,9 +660,10 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
       offsides: 0,
     } as MatchStats,
     aiDecisionCooldown: 0.25,
-    userMateDecisionCooldown: 0.35,
+    userMateDecisionCooldown: 0.28,
     smartSwitchCooldown: 0,
     userPassKeepControlTimer: 0,
+    gkHoldTimer: 0,
     shotCamTimer: 0,
     chantCooldown: 12,
     stoppageEvents: 0,
@@ -693,6 +861,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
       sim.ball.pendingOffsideReceiverId = null;
       sim.ball.pickupCooldown = 0.2;
       sim.userPassKeepControlTimer = 0;
+      sim.gkHoldTimer = 0;
 
       const starter =
         (gameMode === 'ronaldo_superstar' || gameMode === 'free_kick_challenge'
@@ -914,92 +1083,109 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
     soundFx.playClick();
   }, []);
 
-  const executePass = useCallback((actor: SimPlayer, inputDx: number, inputDz: number) => {
-    const sim = simRef.current;
-    if (sim.ball.ownerId !== actor.id) return;
+  const executePass = useCallback(
+    (
+      actor: SimPlayer,
+      inputDx: number,
+      inputDz: number,
+      explicitTarget?: { x: number; z: number; receiver?: SimPlayer; isThrough?: boolean }
+    ) => {
+      const sim = simRef.current;
+      if (sim.ball.ownerId !== actor.id) return;
 
-    const teammates = sim.players.filter((p) => p.team === actor.team && p.id !== actor.id);
-    const aimX = Math.hypot(inputDx, inputDz) > 0.2 ? inputDx : Math.sin(actor.yaw);
-    const aimZ = Math.hypot(inputDx, inputDz) > 0.2 ? inputDz : Math.cos(actor.yaw);
-    const aimYaw = Math.atan2(aimX, aimZ);
+      const teammates = sim.players.filter((p) => p.team === actor.team && p.id !== actor.id && !p.sentOff);
+      const aimX = Math.hypot(inputDx, inputDz) > 0.2 ? inputDx : Math.sin(actor.yaw);
+      const aimZ = Math.hypot(inputDx, inputDz) > 0.2 ? inputDz : Math.cos(actor.yaw);
+      const aimYaw = Math.atan2(aimX, aimZ);
 
-    let bestTarget: SimPlayer | null = null;
-    let bestScore = -Infinity;
-
-    for (const mate of teammates) {
-      const d = distXZ(actor.x, actor.z, mate.x, mate.z);
-      if (d < 3.5) continue;
-      const ang = Math.atan2(mate.x - actor.x, mate.z - actor.z);
-      let diff = Math.abs(ang - aimYaw);
-      if (diff > Math.PI) diff = Math.PI * 2 - diff;
-      const score = (Math.PI - diff) * 14 - d * 0.22 + (mate.role === 'GK' ? -12 : 3);
-      if (score > bestScore) {
-        bestScore = score;
-        bestTarget = mate;
+      let bestTarget: SimPlayer | null = explicitTarget?.receiver ?? null;
+      if (!explicitTarget) {
+        let bestScore = -Infinity;
+        for (const mate of teammates) {
+          const d = distXZ(actor.x, actor.z, mate.x, mate.z);
+          if (d < 3.5) continue;
+          const ang = Math.atan2(mate.x - actor.x, mate.z - actor.z);
+          let diff = Math.abs(ang - aimYaw);
+          if (diff > Math.PI) diff = Math.PI * 2 - diff;
+          const score = (Math.PI - diff) * 14 - d * 0.22 + (mate.role === 'GK' ? -12 : 3);
+          if (score > bestScore) {
+            bestScore = score;
+            bestTarget = mate;
+          }
+        }
       }
-    }
 
-    const oppDefs = sim.players
-      .filter((p) => p.team !== actor.team)
-      .sort((a, b) => (actor.team === 'user' ? b.x - a.x : a.x - b.x));
-    const secondLastDef = oppDefs[1];
+      const oppDefs = sim.players
+        .filter((p) => p.team !== actor.team && !p.sentOff)
+        .sort((a, b) => (actor.team === 'user' ? b.x - a.x : a.x - b.x));
+      const secondLastDef = oppDefs[1];
 
-    sim.ball.pendingOffsideReceiverId = null;
-    if (bestTarget && secondLastDef && bestTarget.role !== 'GK') {
+      sim.ball.pendingOffsideReceiverId = null;
+      if (bestTarget && secondLastDef && bestTarget.role !== 'GK') {
+        if (actor.team === 'user') {
+          if (bestTarget.x > 1.5 && bestTarget.x > sim.ball.x + 1.2 && bestTarget.x > secondLastDef.x + 1.0) {
+            sim.ball.pendingOffsideReceiverId = bestTarget.id;
+            sim.ball.pendingOffsideLineX = secondLastDef.x;
+            sim.ball.pendingAttackerX = bestTarget.x;
+          }
+        } else {
+          if (bestTarget.x < -1.5 && bestTarget.x < sim.ball.x - 1.2 && bestTarget.x < secondLastDef.x - 1.0) {
+            sim.ball.pendingOffsideReceiverId = bestTarget.id;
+            sim.ball.pendingOffsideLineX = secondLastDef.x;
+            sim.ball.pendingAttackerX = bestTarget.x;
+          }
+        }
+      }
+
+      const tx = explicitTarget
+        ? explicitTarget.x
+        : bestTarget
+        ? bestTarget.x + bestTarget.vx * 0.28
+        : actor.x + aimX * 18;
+      const tz = explicitTarget
+        ? explicitTarget.z
+        : bestTarget
+        ? bestTarget.z + bestTarget.vz * 0.28
+        : actor.z + aimZ * 18;
+      const passDist = distXZ(actor.x, actor.z, tx, tz);
+      const speed = clamp(18 + passDist * 0.68, 19, 36);
+      const dirX = (tx - actor.x) / Math.max(0.1, passDist);
+      const dirZ = (tz - actor.z) / Math.max(0.1, passDist);
+
+      actor.yaw = Math.atan2(dirX, dirZ);
+      actor.targetYaw = actor.yaw;
+      actor.kickTimer = 0.32;
+      actor.lastKickWasPass = true;
+      actor.interaction = 'glance_pass';
+      actor.interactionTimer = 0.38;
+
+      sim.ball.ownerId = null;
+      sim.ball.pickupCooldown = 0.18;
+      sim.ball.vx = dirX * speed;
+      sim.ball.vz = dirZ * speed;
+      sim.ball.vy = passDist > 26 ? 5.6 : 1.0;
+      sim.ball.curveSpin = 0;
+      sim.ball.knuckleDip = 0;
+      sim.ball.activeShotStyle = 'normal';
+      sim.ball.lastTouchTeam = actor.team;
+      sim.ball.lastTouchPlayerId = actor.id;
+      sim.lastPasserProfileId = actor.profileId;
+      sim.lastPasserTeam = actor.team;
+
       if (actor.team === 'user') {
-        if (bestTarget.x > 1.5 && bestTarget.x > sim.ball.x + 1.2 && bestTarget.x > secondLastDef.x + 1.0) {
-          sim.ball.pendingOffsideReceiverId = bestTarget.id;
-          sim.ball.pendingOffsideLineX = secondLastDef.x;
-          sim.ball.pendingAttackerX = bestTarget.x;
+        sim.stats.userPasses += 1;
+        if (actor.id === sim.activeUserId) {
+          // Hold active control smoothly while pass travels (when AUTO PLAYER CONTROL is ON, receiving teammate claims control on touch)
+          sim.userPassKeepControlTimer = 1.25;
         }
       } else {
-        if (bestTarget.x < -1.5 && bestTarget.x < sim.ball.x - 1.2 && bestTarget.x < secondLastDef.x - 1.0) {
-          sim.ball.pendingOffsideReceiverId = bestTarget.id;
-          sim.ball.pendingOffsideLineX = secondLastDef.x;
-          sim.ball.pendingAttackerX = bestTarget.x;
-        }
+        sim.stats.aiPasses += 1;
       }
-    }
 
-    const tx = bestTarget ? bestTarget.x + bestTarget.vx * 0.28 : actor.x + aimX * 18;
-    const tz = bestTarget ? bestTarget.z + bestTarget.vz * 0.28 : actor.z + aimZ * 18;
-    const passDist = distXZ(actor.x, actor.z, tx, tz);
-    const speed = clamp(17 + passDist * 0.66, 18, 34);
-    const dirX = (tx - actor.x) / Math.max(0.1, passDist);
-    const dirZ = (tz - actor.z) / Math.max(0.1, passDist);
-
-    actor.yaw = Math.atan2(dirX, dirZ);
-    actor.targetYaw = actor.yaw;
-    actor.kickTimer = 0.32;
-    actor.lastKickWasPass = true;
-    actor.interaction = 'glance_pass';
-    actor.interactionTimer = 0.38;
-
-    sim.ball.ownerId = null;
-    sim.ball.pickupCooldown = 0.18;
-    sim.ball.vx = dirX * speed;
-    sim.ball.vz = dirZ * speed;
-    sim.ball.vy = passDist > 26 ? 5.8 : 1.1;
-    sim.ball.curveSpin = 0;
-    sim.ball.knuckleDip = 0;
-    sim.ball.activeShotStyle = 'normal';
-    sim.ball.lastTouchTeam = actor.team;
-    sim.ball.lastTouchPlayerId = actor.id;
-    sim.lastPasserProfileId = actor.profileId;
-    sim.lastPasserTeam = actor.team;
-
-    if (actor.team === 'user') {
-      sim.stats.userPasses += 1;
-      if (actor.id === sim.activeUserId) {
-        // Maintain control on active user (especially Ronaldo) after passing during user possession
-        sim.userPassKeepControlTimer = actor.profileId === 'ronaldo' ? 4.0 : 2.2;
-      }
-    } else {
-      sim.stats.aiPasses += 1;
-    }
-
-    soundFx.playKick(0.45);
-  }, []);
+      soundFx.playKick(0.45);
+    },
+    []
+  );
 
   const triggerSignatureToast = useCallback((label: string) => {
     setShotStyleToast(label);
@@ -2048,47 +2234,155 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
       sim.ball.pickupCooldown = Math.max(0, sim.ball.pickupCooldown - dt);
       sim.aiDecisionCooldown = Math.max(0, sim.aiDecisionCooldown - dt);
       sim.userMateDecisionCooldown = Math.max(0, sim.userMateDecisionCooldown - dt);
+      sim.gkHoldTimer = Math.max(0, sim.gkHoldTimer - dt);
 
-      // AI Defensive Coordination: Primary Presser + Second Lane-Cover Defender
-      const aiOutfield = sim.players.filter((p) => p.team === 'ai' && p.role !== 'GK' && !p.sentOff);
-      const aiRankedByBall = [...aiOutfield].sort(
-        (a, b) => distXZ(a.x, a.z, sim.ball.x, sim.ball.z) - distXZ(b.x, b.z, sim.ball.x, sim.ball.z)
-      );
-      const aiChaserId = aiRankedByBall[0]?.id ?? '';
-      const aiCoverId = aiRankedByBall[1]?.id ?? '';
+      const possTeam: 'user' | 'ai' | null = sim.ball.ownerId?.startsWith('user_')
+        ? 'user'
+        : sim.ball.ownerId?.startsWith('ai_')
+        ? 'ai'
+        : null;
 
-      // Smart Player Selection: maintain Ronaldo/user manual control during user possession,
-      // and intelligently select the closest suitable defender/runner when possession shifts or ball is contested.
-      if (switchModeRef.current !== 'manual_only') {
-        const currentActive = sim.players.find((p) => p.id === sim.activeUserId && !p.sentOff);
-        const userHasBall = !!sim.ball.ownerId && sim.ball.ownerId.startsWith('user_');
-        const activeIsRonaldo = currentActive?.profileId === 'ronaldo';
-        const keepManualOnUserPossession =
-          userHasBall || sim.userPassKeepControlTimer > 0 || activeIsRonaldo;
-
-        if (userHasBall && sim.ball.ownerId !== sim.activeUserId && !keepManualOnUserPossession && sim.smartSwitchCooldown <= 0) {
-          sim.activeUserId = sim.ball.ownerId!;
-          sim.smartSwitchCooldown = 0.45;
-        } else if ((!userHasBall && sim.userPassKeepControlTimer <= 0) && sim.smartSwitchCooldown <= 0) {
-          const userOutfield = sim.players.filter((p) => p.team === 'user' && p.role !== 'GK' && !p.sentOff);
-          const curDist = currentActive ? distXZ(currentActive.x, currentActive.z, sim.ball.x, sim.ball.z) : 999;
-          let bestMate: SimPlayer | null = null;
-          let bestScore = curDist;
-          for (const m of userOutfield) {
-            const d = distXZ(m.x, m.z, sim.ball.x, sim.ball.z);
-            const goalSideBonus = sim.ball.ownerId?.startsWith('ai_') && m.x < sim.ball.x ? -1.8 : 0;
-            const score = d + goalSideBonus;
-            if (score < bestScore - 3.2) {
-              bestScore = score;
-              bestMate = m;
-            }
+      // Auto Player Control (ON / OFF) + Possession-Based Selection
+      const currentActive = sim.players.find((p) => p.id === sim.activeUserId && !p.sentOff);
+      if (autoPlayerControlRef.current) {
+        if (possTeam === 'user' && sim.ball.ownerId && sim.ball.ownerId !== sim.activeUserId) {
+          const ownerP = sim.players.find((p) => p.id === sim.ball.ownerId);
+          if (ownerP && ownerP.role !== 'GK') {
+            sim.activeUserId = ownerP.id;
+            sim.userPassKeepControlTimer = 0;
+            sim.smartSwitchCooldown = 0.25;
           }
-          if (bestMate && bestMate.id !== sim.activeUserId && (!activeIsRonaldo || sim.ball.ownerId?.startsWith('ai_'))) {
-            sim.activeUserId = bestMate.id;
-            sim.smartSwitchCooldown = 0.65;
+        } else if (possTeam !== 'user' && sim.userPassKeepControlTimer <= 0 && sim.smartSwitchCooldown <= 0) {
+          const curDist = currentActive
+            ? distXZ(currentActive.x, currentActive.z, sim.ball.x, sim.ball.z)
+            : 999;
+          // On defense, assist-switch if the active player is far from play (> 15m) so player can defend near the ball
+          if (curDist > 15.0) {
+            const userOutfield = sim.players.filter((p) => p.team === 'user' && p.role !== 'GK' && !p.sentOff);
+            let bestDef: SimPlayer | null = null;
+            let bestScore = curDist;
+            for (const m of userOutfield) {
+              const d = distXZ(m.x, m.z, sim.ball.x, sim.ball.z);
+              const goalSideBonus = m.x < sim.ball.x ? -2.2 : 0;
+              const score = d + goalSideBonus;
+              if (score < bestScore - 3.5) {
+                bestScore = score;
+                bestDef = m;
+              }
+            }
+            if (bestDef && bestDef.id !== sim.activeUserId) {
+              sim.activeUserId = bestDef.id;
+              sim.smartSwitchCooldown = 0.65;
+            }
           }
         }
       }
+
+      // Build Symmetric Squad Tactical Assignments for BOTH teams ('user' and 'ai')
+      interface TeamTactics {
+        presserId: string;
+        coverId: string;
+        interceptorId: string;
+        markingMap: Map<string, SimPlayer>;
+        oppSecondLastDefX: number;
+      }
+      const buildTeamTactics = (team: 'user' | 'ai'): TeamTactics => {
+        const attackSign = team === 'user' ? 1 : -1;
+        const ownGoalX = -attackSign * PITCH_HALF_X;
+        const oppList = sim.players.filter((p) => p.team !== team && p.role !== 'GK' && !p.sentOff);
+        const oppSorted = [...oppList].sort((a, b) =>
+          attackSign === 1 ? b.x - a.x : a.x - b.x
+        );
+        const oppSecondLastDefX = oppSorted[1]?.x ?? attackSign * PITCH_HALF_X;
+
+        const ownOutfield = sim.players.filter(
+          (p) =>
+            p.team === team &&
+            p.role !== 'GK' &&
+            !p.sentOff &&
+            (team !== 'user' || p.id !== sim.activeUserId)
+        );
+        const rankedByBall = [...ownOutfield].sort((a, b) => {
+          const aGoalSide = (a.x - sim.ball.x) * attackSign < 0 ? -2.4 : 0;
+          const bGoalSide = (b.x - sim.ball.x) * attackSign < 0 ? -2.4 : 0;
+          return (
+            distXZ(a.x, a.z, sim.ball.x, sim.ball.z) +
+            aGoalSide -
+            (distXZ(b.x, b.z, sim.ball.x, sim.ball.z) + bGoalSide)
+          );
+        });
+
+        let presserId = rankedByBall[0]?.id ?? '';
+        // If human player is already tightly pressing (< 3.2m from ball) and moving, second teammate becomes immediate cover instead of double-charging blindly
+        if (team === 'user' && currentActive && possTeam === 'ai') {
+          const humanDist = distXZ(currentActive.x, currentActive.z, sim.ball.x, sim.ball.z);
+          if (humanDist < 3.1 && inMag > 0.15) {
+            presserId = rankedByBall[1]?.id ?? presserId;
+          }
+        }
+
+        // Cover defender prefers DEF role protecting goal/penalty area
+        const coverCandidates = rankedByBall.filter((p) => p.id !== presserId);
+        coverCandidates.sort((a, b) => {
+          const aDefBonus = a.role === 'DEF' ? -8 : a.role === 'MID' ? -3 : 0;
+          const bDefBonus = b.role === 'DEF' ? -8 : b.role === 'MID' ? -3 : 0;
+          return (
+            distXZ(a.x, a.z, ownGoalX, sim.ball.z * 0.4) +
+            aDefBonus -
+            (distXZ(b.x, b.z, ownGoalX, sim.ball.z * 0.4) + bDefBonus)
+          );
+        });
+        const coverId = coverCandidates[0]?.id ?? '';
+
+        // Loose-ball / pass interceptor
+        let interceptorId = '';
+        if (!sim.ball.ownerId && Math.hypot(sim.ball.vx, sim.ball.vz) > 4.5) {
+          const predX = sim.ball.x + sim.ball.vx * 0.42;
+          const predZ = sim.ball.z + sim.ball.vz * 0.42;
+          let bestIntD = Infinity;
+          for (const m of ownOutfield) {
+            const dInt = distXZ(m.x, m.z, predX, predZ);
+            if (dInt < bestIntD && dInt < 18) {
+              bestIntD = dInt;
+              interceptorId = m.id;
+            }
+          }
+        }
+
+        // Pair remaining defenders/midfielders to dangerous unmarked opponents
+        const markingMap = new Map<string, SimPlayer>();
+        const dangerousOpps = oppList
+          .filter((o) => o.id !== sim.ball.ownerId)
+          .sort(
+            (a, b) =>
+              distXZ(a.x, a.z, ownGoalX, 0) - distXZ(b.x, b.z, ownGoalX, 0)
+          );
+        const freeMarkers = ownOutfield.filter(
+          (p) => p.id !== presserId && p.id !== coverId && p.id !== interceptorId
+        );
+        for (const marker of freeMarkers) {
+          let chosenOpp: SimPlayer | null = null;
+          let bestPairScore = Infinity;
+          for (const opp of dangerousOpps) {
+            if (Array.from(markingMap.values()).some((m) => m.id === opp.id)) continue;
+            // Only mark opponents advancing into danger or midfield zone
+            if ((opp.x - ownGoalX) * attackSign > 72) continue;
+            const pairD = distXZ(marker.x, marker.z, opp.x, opp.z);
+            if (pairD < bestPairScore) {
+              bestPairScore = pairD;
+              chosenOpp = opp;
+            }
+          }
+          if (chosenOpp && bestPairScore < 28) {
+            markingMap.set(marker.id, chosenOpp);
+          }
+        }
+
+        return { presserId, coverId, interceptorId, markingMap, oppSecondLastDefX };
+      };
+
+      const userTactics = buildTeamTactics('user');
+      const aiTactics = buildTeamTactics('ai');
 
       // Dynamic Crowd Excitement builds naturally in attacking final third
       if (Math.abs(sim.ball.x) > PITCH_HALF_X * 0.56) {
@@ -2153,7 +2447,6 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
             p.stamina = Math.min(100, p.stamina + 14 * dt);
           }
 
-          // Subtle natural close-control shoulder feints when carrying ball near defender
           const closeOpp =
             sim.ball.ownerId === p.id
               ? sim.players.find(
@@ -2172,8 +2465,9 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
           if (inMag > 0.12) {
             p.targetYaw = Math.atan2(inX, inZ);
           }
+          p.lookAtAngle = 0;
         } else if (p.role === 'GK') {
-          // Intelligent Goalkeeper positioning: bisect shooting angle + anticipate incoming shot trajectory
+          // Intelligent Goalkeeper positioning: bisect shooting angle + anticipate incoming shot trajectory + clean distribution
           const goalLineX = p.team === 'user' ? -PITCH_HALF_X + 1.85 : PITCH_HALF_X - 1.85;
           const ownGoalSign = p.team === 'user' ? -1 : 1;
           const ballInDangerHalf =
@@ -2181,7 +2475,6 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
           const advanceOffLine = ballInDangerHalf ? 1.85 : 0.5;
           const targetX = goalLineX - ownGoalSign * advanceOffLine;
 
-          // Predict Z if a shot is flying toward this goal
           const shotTowardOwnGoal =
             !sim.ball.ownerId &&
             Math.abs(sim.ball.vx) > 9 &&
@@ -2210,164 +2503,279 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
             p.vz = 0;
             p.targetYaw = p.team === 'user' ? Math.PI / 2 : -Math.PI / 2;
           }
+          p.lookAtAngle = 0;
 
-          // Organize defense when ball is in midfield
           if (!ballInDangerHalf && sim.frameCounter % 240 === 90 && !p.interaction) {
             p.interaction = 'point_space';
             p.interactionTimer = 0.9;
           }
 
-          if (sim.ball.ownerId === p.id && sim.aiDecisionCooldown <= 0) {
+          if (sim.ball.ownerId === p.id && sim.gkHoldTimer <= 0) {
+            const bestPass = evaluateBestPassOption(p, sim.players, sim.ball.x, sim.activeUserId);
+            if (bestPass) {
+              executePass(p, bestPass.tx - p.x, bestPass.tz - p.z, {
+                x: bestPass.tx,
+                z: bestPass.tz,
+                receiver: bestPass.target,
+                isThrough: bestPass.isThrough,
+              });
+            } else {
+              executePass(p, p.team === 'user' ? 1 : -1, (Math.random() - 0.5) * 0.6);
+            }
             sim.aiDecisionCooldown = 0.45;
-            executePass(p, p.team === 'user' ? 1 : -1, (Math.random() - 0.5) * 0.6);
+            sim.userMateDecisionCooldown = 0.45;
           }
-        } else if (p.team === 'user') {
-          // User Teammates: intelligent forward runs, calling for pass, and coordinated support
-          if (sim.ball.ownerId === p.id) {
-            const goalDirX = PITCH_HALF_X - p.x;
-            const goalDirZ = -p.z;
-            const gDist = Math.hypot(goalDirX, goalDirZ);
-            p.vx = (goalDirX / gDist) * baseSpeed * 0.82;
-            p.vz = (goalDirZ / gDist) * baseSpeed * 0.82;
+        } else {
+          // Symmetric Pro Squad AI for BOTH user teammates AND AI opponents!
+          const team = p.team;
+          const attackSign: 1 | -1 = team === 'user' ? 1 : -1;
+          const ownGoalX = -attackSign * PITCH_HALF_X;
+          const tactics = team === 'user' ? userTactics : aiTactics;
+          const skillPaceMult = team === 'ai' ? diffSpeedMult : 1.0;
+          const hasBall = sim.ball.ownerId === p.id;
+          const teamPossessing = possTeam === team;
+
+          if (hasBall) {
+            // 1. Intelligent Ball-Carrier Dribbling, Shooting & Open-Space Passing
+            const drib = computeSmartDribbleVector(p, sim.players, attackSign);
+            const carrySpd = baseSpeed * skillPaceMult * (drib.pressured ? 0.92 : 0.96);
+            p.vx = drib.dx * carrySpd;
+            p.vz = drib.dz * carrySpd;
             p.targetYaw = Math.atan2(p.vx, p.vz);
+            p.lookAtAngle = 0;
 
-            const nearestOpp = sim.players
-              .filter((o) => o.team === 'ai')
-              .reduce((minD, o) => Math.min(minD, distXZ(p.x, p.z, o.x, o.z)), Infinity);
+            if (drib.pressured && p.skillTimer <= 0 && p.stamina > 24 && p.dri >= 84 && Math.random() < 0.03) {
+              executeSkillMove(p);
+            }
 
-            if (sim.userMateDecisionCooldown <= 0) {
-              if (p.x > PITCH_HALF_X - 24 && Math.abs(p.z) < 15) {
-                sim.userMateDecisionCooldown = 0.65;
-                executeShoot(p, 0.65, (Math.random() - 0.5) * 0.6);
-              } else if (nearestOpp < 4.8) {
-                sim.userMateDecisionCooldown = 0.55;
-                const activeP = sim.players.find((u) => u.id === sim.activeUserId);
-                if (activeP) {
-                  executePass(p, activeP.x - p.x, activeP.z - p.z);
-                } else {
-                  executePass(p, 1, 0);
+            const decisionCd = team === 'user' ? sim.userMateDecisionCooldown : sim.aiDecisionCooldown;
+            if (decisionCd <= 0) {
+              const shotOpt = evaluateSmartShotOption(p, sim.players);
+              if (shotOpt) {
+                if (team === 'user') sim.userMateDecisionCooldown = 0.55;
+                else sim.aiDecisionCooldown = 0.55;
+                executeShoot(p, shotOpt.power, shotOpt.aimDz);
+              } else {
+                const passOpt = evaluateBestPassOption(p, sim.players, sim.ball.x, sim.activeUserId);
+                const shouldPassNow =
+                  passOpt &&
+                  ((drib.pressured && passOpt.score > 2) ||
+                    (passOpt.isThrough && passOpt.score > 14) ||
+                    (team === 'user' &&
+                      passOpt.target.id === sim.activeUserId &&
+                      passOpt.score > 13) ||
+                    (passOpt.score > 18 && Math.random() < 0.14));
+                if (shouldPassNow && passOpt) {
+                  if (team === 'user') sim.userMateDecisionCooldown = 0.48;
+                  else sim.aiDecisionCooldown = 0.48;
+                  executePass(p, passOpt.tx - p.x, passOpt.tz - p.z, {
+                    x: passOpt.tx,
+                    z: passOpt.tz,
+                    receiver: passOpt.target,
+                    isThrough: passOpt.isThrough,
+                  });
                 }
               }
             }
-          } else {
-            const ballRatioX = sim.ball.x / (PITCH_HALF_X * 2);
-            const userAttacking = !!sim.ball.ownerId?.startsWith('user');
-            const shiftX = ballRatioX * 22 + (userAttacking ? (p.role === 'FWD' ? 12.5 : 8.5) : -6.5);
-            const tx = clamp(p.baseX + shiftX, -PITCH_HALF_X + 5, PITCH_HALF_X - 6);
-            const tz = clamp(p.baseZ + sim.ball.z * 0.28, -PITCH_HALF_Z + 3, PITCH_HALF_Z - 3);
+          } else if (p.wrongFootTimer > 0) {
+            p.vx *= 0.85;
+            p.vz *= 0.85;
+          } else if (!teamPossessing && p.id === tactics.interceptorId) {
+            // 2. Intercept loose pass along trajectory
+            const tx = clamp(sim.ball.x + sim.ball.vx * 0.35, -PITCH_HALF_X + 2, PITCH_HALF_X - 2);
+            const tz = clamp(sim.ball.z + sim.ball.vz * 0.35, -PITCH_HALF_Z + 1.5, PITCH_HALF_Z - 1.5);
             const dx = tx - p.x;
             const dz = tz - p.z;
             const d = Math.hypot(dx, dz);
-            if (d > 0.8) {
-              p.vx = (dx / d) * baseSpeed * 0.88;
-              p.vz = (dz / d) * baseSpeed * 0.88;
-              p.targetYaw = Math.atan2(dx, dz);
-            } else {
-              p.vx = 0;
-              p.vz = 0;
-            }
-            // Attacking teammates making forward runs raise hand to call for a pass
-            if (
-              userAttacking &&
-              (p.role === 'FWD' || p.role === 'MID') &&
-              p.x > sim.ball.x + 6 &&
-              !p.interaction &&
-              sim.frameCounter % 95 === Math.floor(p.phaseOffset * 10) % 95
-            ) {
-              p.interaction = Math.random() < 0.65 ? 'call_pass' : 'point_space';
-              p.interactionTimer = 1.05;
-            }
-          }
-        } else {
-          // Intelligent AI Opponent: smart attacker decisions + coordinated jockeying & lane-covering defenders
-          const hasBall = sim.ball.ownerId === p.id;
-          if (hasBall) {
-            const goalDirX = -PITCH_HALF_X - p.x;
-            const goalDirZ = -p.z;
-            const gDist = Math.hypot(goalDirX, goalDirZ);
-            const spd = baseSpeed * diffSpeedMult * 0.94;
-            p.vx = (goalDirX / gDist) * spd;
-            p.vz = (goalDirZ / gDist) * spd;
-            p.targetYaw = Math.atan2(p.vx, p.vz);
-
-            const nearestDef = sim.players
-              .filter((u) => u.team === 'user')
-              .reduce((minD, u) => Math.min(minD, distXZ(p.x, p.z, u.x, u.z)), Infinity);
-
-            if (sim.aiDecisionCooldown <= 0) {
-              if (p.x < -PITCH_HALF_X + 27 && Math.abs(p.z) < 16) {
-                sim.aiDecisionCooldown = 0.58;
-                executeShoot(p, 0.58 + Math.random() * 0.34, (Math.random() - 0.5) * 0.9);
-              } else if (nearestDef < 5.5 || Math.random() < 0.024) {
-                sim.aiDecisionCooldown = 0.48;
-                executePass(p, -1, (Math.random() - 0.5) * 0.9);
-              }
-            }
-          } else if (p.wrongFootTimer > 0) {
-            // Defender momentarily wrong-footed by attacker's feint/skill!
-            p.vx *= 0.85;
-            p.vz *= 0.85;
-          } else if (p.id === aiChaserId && (!sim.ball.ownerId || sim.ball.ownerId.startsWith('user'))) {
-            // Primary presser approaches goal-side intercept angle & jockeys before committing tackle
-            const goalSideOffset = sim.ball.ownerId ? 1.15 : 0;
-            const targetX = clamp(sim.ball.x + goalSideOffset, -PITCH_HALF_X + 4, PITCH_HALF_X - 2);
-            const targetZ = clamp(sim.ball.z * 0.95, -PITCH_HALF_Z + 1.5, PITCH_HALF_Z - 1.5);
+            const spd = baseSpeed * skillPaceMult * 1.05;
+            p.vx = d > 0.2 ? (dx / d) * spd : 0;
+            p.vz = d > 0.2 ? (dz / d) * spd : 0;
+            p.targetYaw = Math.atan2(sim.ball.x - p.x, sim.ball.z - p.z);
+          } else if (!teamPossessing && p.id === tactics.presserId) {
+            // 3. Primary Presser: close down carrier goal-side, protect box, jockey & execute intelligent tackles
+            const goalSideOffset = sim.ball.ownerId ? -attackSign * 1.15 : 0;
+            const targetX = clamp(sim.ball.x + goalSideOffset, -PITCH_HALF_X + 3, PITCH_HALF_X - 3);
+            const targetZ = clamp(sim.ball.z * 0.96, -PITCH_HALF_Z + 1.5, PITCH_HALF_Z - 1.5);
             const dx = targetX - p.x;
             const dz = targetZ - p.z;
             const d = Math.hypot(dx, dz);
             const rawDist = distXZ(p.x, p.z, sim.ball.x, sim.ball.z);
-            const jockeying = rawDist < 3.4 && sim.ball.ownerId?.startsWith('user');
-            const spd = baseSpeed * diffSpeedMult * (jockeying ? 0.78 : 1.0);
+            const carrierHasBall = !!sim.ball.ownerId && !sim.ball.ownerId.startsWith(`${team}_`);
+            const jockeying = rawDist < 3.4 && carrierHasBall;
+            const inOwnBoxApproach = (sim.ball.x - ownGoalX) * attackSign < 30;
+            const spd = baseSpeed * skillPaceMult * (jockeying ? 0.8 : inOwnBoxApproach ? 1.06 : 1.0);
             if (d > 0.25) {
               p.vx = (dx / d) * spd;
               p.vz = (dz / d) * spd;
-              p.targetYaw = Math.atan2(sim.ball.x - p.x, sim.ball.z - p.z);
             } else {
               p.vx = 0;
               p.vz = 0;
-              p.targetYaw = Math.atan2(sim.ball.x - p.x, sim.ball.z - p.z);
             }
-            if (
-              rawDist < 2.65 &&
-              sim.ball.ownerId?.startsWith('user') &&
-              sim.aiDecisionCooldown <= 0 &&
-              Math.random() < (settings.difficulty === 'legendary' ? 0.16 : 0.09)
-            ) {
-              sim.aiDecisionCooldown = 0.85;
+            p.targetYaw = Math.atan2(sim.ball.x - p.x, sim.ball.z - p.z);
+
+            const tackleSkillBonus = (p.def - 65) * 0.0028;
+            const tackleWindow = inOwnBoxApproach ? 2.85 : 2.55;
+            const tackleReady = team === 'user' ? sim.userMateDecisionCooldown <= 0 : sim.aiDecisionCooldown <= 0;
+            const baseTackleProb =
+              team === 'user'
+                ? 0.14 + tackleSkillBonus
+                : (settings.difficulty === 'legendary' ? 0.16 : 0.1) + tackleSkillBonus;
+            if (rawDist < tackleWindow && carrierHasBall && tackleReady && Math.random() < baseTackleProb) {
+              if (team === 'user') sim.userMateDecisionCooldown = 0.72;
+              else sim.aiDecisionCooldown = 0.78;
               executeTackle(p);
             }
-          } else if (p.id === aiCoverId && (!sim.ball.ownerId || sim.ball.ownerId.startsWith('user'))) {
-            // Second defender covers shooting/passing lane toward AI goal (65% toward own goal from ball)
-            const coverX = clamp(sim.ball.x * 0.55 + (PITCH_HALF_X - 10) * 0.45, -PITCH_HALF_X + 10, PITCH_HALF_X - 5);
-            const coverZ = clamp(sim.ball.z * 0.52, -16, 16);
+          } else if (!teamPossessing && p.id === tactics.coverId) {
+            // 4. Second Cover / Penalty-Box Defender: guard direct shooting/driving lane to own goal
+            const boxGuardAnchorX = ownGoalX + attackSign * 11.5;
+            const coverX = clamp(
+              sim.ball.x * 0.52 + boxGuardAnchorX * 0.48,
+              -PITCH_HALF_X + 6.5,
+              PITCH_HALF_X - 6.5
+            );
+            const coverZ = clamp(sim.ball.z * 0.48, -16, 16);
             const dx = coverX - p.x;
             const dz = coverZ - p.z;
             const d = Math.hypot(dx, dz);
-            if (d > 0.7) {
-              const spd = baseSpeed * diffSpeedMult * 0.92;
+            if (d > 0.65) {
+              const spd = baseSpeed * skillPaceMult * 0.96;
               p.vx = (dx / d) * spd;
               p.vz = (dz / d) * spd;
-              p.targetYaw = Math.atan2(sim.ball.x - p.x, sim.ball.z - p.z);
             } else {
               p.vx = 0;
               p.vz = 0;
-              p.targetYaw = Math.atan2(sim.ball.x - p.x, sim.ball.z - p.z);
             }
-          } else {
-            const ballRatioX = sim.ball.x / (PITCH_HALF_X * 2);
-            const shiftX = ballRatioX * 22 + (sim.ball.ownerId?.startsWith('ai') ? -9.5 : 5.5);
-            const tx = clamp(p.baseX + shiftX, -PITCH_HALF_X + 6, PITCH_HALF_X - 4);
-            const tz = clamp(p.baseZ + sim.ball.z * 0.28, -PITCH_HALF_Z + 3, PITCH_HALF_Z - 3);
+            p.targetYaw = Math.atan2(sim.ball.x - p.x, sim.ball.z - p.z);
+            if (distXZ(p.x, p.z, sim.ball.x, sim.ball.z) < 2.6 && !!sim.ball.ownerId && !sim.ball.ownerId.startsWith(`${team}_`)) {
+              executeTackle(p);
+            }
+          } else if (!teamPossessing && tactics.markingMap.has(p.id)) {
+            // 5. Intelligent Man-Marking: stay goal-side of dangerous opponent & cut passing lane
+            const markTarget = tactics.markingMap.get(p.id)!;
+            const tx = clamp(markTarget.x - attackSign * 2.1, -PITCH_HALF_X + 5, PITCH_HALF_X - 5);
+            const tz = clamp(markTarget.z * 0.94, -PITCH_HALF_Z + 2.5, PITCH_HALF_Z - 2.5);
             const dx = tx - p.x;
             const dz = tz - p.z;
             const d = Math.hypot(dx, dz);
-            if (d > 0.8) {
-              p.vx = (dx / d) * baseSpeed * 0.88 * diffSpeedMult;
-              p.vz = (dz / d) * baseSpeed * 0.88 * diffSpeedMult;
+            if (d > 0.7) {
+              const spd = baseSpeed * skillPaceMult * 0.93;
+              p.vx = (dx / d) * spd;
+              p.vz = (dz / d) * spd;
               p.targetYaw = Math.atan2(dx, dz);
             } else {
               p.vx = 0;
               p.vz = 0;
+              p.targetYaw = Math.atan2(sim.ball.x - p.x, sim.ball.z - p.z);
+            }
+            p.lookAtAngle = wrapPi(Math.atan2(sim.ball.x - p.x, sim.ball.z - p.z) - p.yaw);
+          } else {
+            // 6. Coordinated Attacking Formation / Defensive Compact Shape (NO ball chasing or clustering!)
+            const carrier = sim.ball.ownerId
+              ? sim.players.find((pl) => pl.id === sim.ball.ownerId)
+              : null;
+            const ballRatioX = sim.ball.x / (PITCH_HALF_X * 2);
+            let tx = p.baseX;
+            let tz = p.baseZ;
+
+            if (teamPossessing && carrier) {
+              const onsideCapX = tactics.oppSecondLastDefX - attackSign * 1.1;
+              const isWideRole = Math.abs(p.baseZ) > 14;
+              if (p.role === 'FWD') {
+                // Strikers make vertical & diagonal forward runs into open space ahead of ball
+                const rawForwardX = Math.max(
+                  carrier.x * attackSign + 14,
+                  p.baseX * attackSign + 18
+                ) * attackSign;
+                tx = attackSign === 1
+                  ? clamp(rawForwardX, -PITCH_HALF_X + 14, Math.min(PITCH_HALF_X - 7, onsideCapX))
+                  : clamp(rawForwardX, Math.max(-PITCH_HALF_X + 7, onsideCapX), PITCH_HALF_X - 14);
+                const oppFlankSign = carrier.z >= 0 ? -1 : 1;
+                tz = clamp(
+                  p.baseZ * 0.55 + oppFlankSign * 11.5,
+                  -PITCH_HALF_Z + 5,
+                  PITCH_HALF_Z - 5
+                );
+              } else if (isWideRole) {
+                // Wingers stretch width into open wide channels
+                const rawWingX = (carrier.x * attackSign + 11) * attackSign;
+                tx = attackSign === 1
+                  ? clamp(rawWingX, -PITCH_HALF_X + 16, Math.min(PITCH_HALF_X - 6, onsideCapX))
+                  : clamp(rawWingX, Math.max(-PITCH_HALF_X + 6, onsideCapX), PITCH_HALF_X - 16);
+                const sideSign = p.baseZ >= 0 ? 1 : -1;
+                tz = sideSign * clamp(Math.abs(p.baseZ) + 7.5, 22, PITCH_HALF_Z - 3.5);
+              } else if (p.role === 'MID') {
+                // Midfielders create triangular passing support pockets around ball carrier
+                const triangleOffsetZ = carrier.z >= 0 ? -12.5 : 12.5;
+                tx = clamp(
+                  carrier.x + attackSign * (p.baseZ >= 0 ? 6.5 : -7.5),
+                  -PITCH_HALF_X + 14,
+                  PITCH_HALF_X - 14
+                );
+                tz = clamp(
+                  carrier.z + triangleOffsetZ + p.baseZ * 0.35,
+                  -PITCH_HALF_Z + 5,
+                  PITCH_HALF_Z - 5
+                );
+              } else {
+                // Defenders hold defensive coverage & offer safe back-pass outlet
+                tx = clamp(
+                  carrier.x - attackSign * 24,
+                  attackSign === 1 ? -PITCH_HALF_X + 10 : -12,
+                  attackSign === 1 ? 12 : PITCH_HALF_X - 10
+                );
+                tz = clamp(p.baseZ + sim.ball.z * 0.25, -PITCH_HALF_Z + 6, PITCH_HALF_Z - 6);
+              }
+
+              // Anti-crowding spacing repulsion: spread out away from carrier & teammates!
+              const dToCarrier = distXZ(tx, tz, carrier.x, carrier.z);
+              if (dToCarrier < 10.5 && dToCarrier > 0.01) {
+                const push = 10.5 - dToCarrier;
+                tx += ((tx - carrier.x) / dToCarrier) * push;
+                tz += ((tz - carrier.z) / dToCarrier) * push;
+              }
+              for (const other of sim.players) {
+                if (other.team !== team || other.id === p.id || other.role === 'GK' || other.sentOff) continue;
+                const dMate = distXZ(tx, tz, other.x, other.z);
+                if (dMate < 7.5 && dMate > 0.01) {
+                  const push = (7.5 - dMate) * 0.65;
+                  tx += ((tx - other.x) / dMate) * push;
+                  tz += ((tz - other.z) / dMate) * push;
+                }
+              }
+              tx = clamp(tx, -PITCH_HALF_X + 5, PITCH_HALF_X - 5);
+              tz = clamp(tz, -PITCH_HALF_Z + 3, PITCH_HALF_Z - 3);
+            } else {
+              // Compact defensive recovery formation when opponent holds ball
+              const shiftX = ballRatioX * 26 - attackSign * 11;
+              tx = clamp(p.baseX + shiftX, -PITCH_HALF_X + 7, PITCH_HALF_X - 7);
+              tz = clamp(p.baseZ * 0.82 + sim.ball.z * 0.34, -PITCH_HALF_Z + 3.5, PITCH_HALF_Z - 3.5);
+            }
+
+            const dx = tx - p.x;
+            const dz = tz - p.z;
+            const d = Math.hypot(dx, dz);
+            const moveSpd = baseSpeed * skillPaceMult * (teamPossessing ? 0.94 : 0.9);
+            if (d > 0.85) {
+              p.vx = (dx / d) * moveSpd;
+              p.vz = (dz / d) * moveSpd;
+              p.targetYaw = Math.atan2(dx, dz);
+            } else {
+              p.vx = 0;
+              p.vz = 0;
+              p.targetYaw = Math.atan2(sim.ball.x - p.x, sim.ball.z - p.z);
+            }
+
+            // Off-ball teammates look at ball carrier and communicate with hand gestures!
+            p.lookAtAngle = wrapPi(Math.atan2(sim.ball.x - p.x, sim.ball.z - p.z) - p.yaw);
+            if (
+              teamPossessing &&
+              (p.role === 'FWD' || p.role === 'MID') &&
+              (p.x - sim.ball.x) * attackSign > 5 &&
+              !p.interaction &&
+              sim.frameCounter % 90 === Math.floor(p.phaseOffset * 10) % 90
+            ) {
+              p.interaction = Math.random() < 0.65 ? 'call_pass' : 'point_space';
+              p.interactionTimer = 1.05;
             }
           }
         }
@@ -2660,9 +3068,27 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
                 b.lastTouchTeam = opp.team;
                 b.lastTouchPlayerId = opp.id;
                 owner.stunTimer = 0.35;
+                if (opp.role === 'GK') sim.gkHoldTimer = 0.52;
                 if (opp.tackleTimer > 0) {
                   opp.interaction = 'tackle_celebrate';
                   opp.interactionTimer = 0.95;
+                  const supporter = sim.players.find(
+                    (m) =>
+                      m.team === opp.team &&
+                      m.id !== opp.id &&
+                      !m.sentOff &&
+                      distXZ(m.x, m.z, opp.x, opp.z) < 14 &&
+                      !m.interaction
+                  );
+                  if (supporter) {
+                    supporter.interaction = 'encourage';
+                    supporter.interactionTimer = 0.95;
+                  }
+                }
+                if (opp.team === 'user' && opp.role !== 'GK' && autoPlayerControlRef.current) {
+                  sim.activeUserId = opp.id;
+                  sim.userPassKeepControlTimer = 0;
+                  sim.smartSwitchCooldown = 0.35;
                 }
                 soundFx.playKick(0.35);
                 break;
@@ -2717,8 +3143,28 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
         b.vx *= frictionPerFrame;
         b.vz *= frictionPerFrame;
 
-        // Realistic Handball deflection check on chest-height hard drives
+        // Shot-blocking & interception deflection physics on fast incoming drives
         const ballSpdXZ = Math.hypot(b.vx, b.vz);
+        if (ballSpdXZ > 13.5 && b.y < 2.1 && b.pickupCooldown <= 0) {
+          const shotBlocker = sim.players.find(
+            (p) =>
+              p.team !== b.lastTouchTeam &&
+              p.role !== 'GK' &&
+              !p.sentOff &&
+              distXZ(p.x, p.z, b.x, b.z) < 0.88
+          );
+          if (shotBlocker && Math.abs(shotBlocker.x) > 16) {
+            b.vx = -b.vx * 0.34 + (Math.random() - 0.5) * 3.5;
+            b.vz = -b.vz * 0.34 + (Math.random() - 0.5) * 4.5;
+            b.vy = 2.2;
+            b.pickupCooldown = 0.16;
+            b.lastTouchTeam = shotBlocker.team;
+            b.lastTouchPlayerId = shotBlocker.id;
+            shotBlocker.interaction = 'tackle_celebrate';
+            shotBlocker.interactionTimer = 0.85;
+            soundFx.playKick(0.5);
+          }
+        }
         if (ballSpdXZ > 16 && b.y >= 0.85 && b.y <= 1.55 && b.pickupCooldown <= 0) {
           const hitDef = sim.players.find(
             (p) =>
@@ -3041,7 +3487,14 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
               b.y = 0;
               b.knuckleDip = 0;
               b.curveSpin = 0;
-              // Strictly NO automatic switching on loose ball pickup!
+              if (p.role === 'GK') {
+                sim.gkHoldTimer = 0.52;
+              } else if (p.team === 'user' && autoPlayerControlRef.current) {
+                // AUTO PLAYER CONTROL = ON: immediately select teammate who receives/controls the ball
+                sim.activeUserId = p.id;
+                sim.userPassKeepControlTimer = 0;
+                sim.smartSwitchCooldown = 0.3;
+              }
               break;
             }
           }
@@ -3275,6 +3728,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
           celebrationTime: sim.goalCelebrationTime,
           interaction: overrideInteraction,
           interactionTime: elapsed,
+          lookAtAngle: !replayFrame ? p.lookAtAngle : 0,
         });
 
         // Turf spray burst on slide tackles, powerful strikes, and SIUUU landing stomp
@@ -3634,6 +4088,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
     executeHeader,
     executePass,
     executeShoot,
+    executeSkillMove,
     executeTackle,
     gameMode,
     onMatchComplete,
