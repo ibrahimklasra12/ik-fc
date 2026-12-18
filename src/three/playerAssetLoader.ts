@@ -97,3 +97,38 @@ export function loadPlayerAssets(): Promise<LoadedPlayerAssets> {
 
   return cachedAssetsPromise;
 }
+
+/**
+ * Optional loader for custom external GLB/GLTF player or stadium assets (e.g., custom star scans or stadium bowls).
+ * Resolves relative paths against Vite's BASE_URL so `/ik-fc/` deployments remain intact.
+ */
+export async function loadOptionalGlbAsset(
+  relativeOrAbsoluteUrl: string
+): Promise<{ scene: THREE.Group; animations: THREE.AnimationClip[] }> {
+  const rawBase = import.meta.env.BASE_URL || '/';
+  const base = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
+  const resolvedUrl =
+    /^https?:\/\//i.test(relativeOrAbsoluteUrl) || relativeOrAbsoluteUrl.startsWith(base)
+      ? relativeOrAbsoluteUrl
+      : `${base}${relativeOrAbsoluteUrl.replace(/^\/+/, '')}`;
+
+  const dracoLoader = new DRACOLoader();
+  dracoLoader.setDecoderPath(`${base}draco/`);
+  const gltfLoader = new GLTFLoader();
+  gltfLoader.setDRACOLoader(dracoLoader);
+
+  try {
+    return await new Promise<{ scene: THREE.Group; animations: THREE.AnimationClip[] }>(
+      (resolve, reject) => {
+        gltfLoader.load(
+          resolvedUrl,
+          (res) => resolve({ scene: res.scene, animations: res.animations }),
+          undefined,
+          (err) => reject(err)
+        );
+      }
+    );
+  } finally {
+    dracoLoader.dispose();
+  }
+}

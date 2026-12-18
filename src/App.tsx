@@ -6,12 +6,14 @@ import { SettingsScreen } from './components/SettingsScreen';
 import { StadiumSelection } from './components/StadiumSelection';
 import { TeamSelection } from './components/TeamSelection';
 import { TopBroadcastHeader } from './components/TopBroadcastHeader';
-import { DEFAULT_SETTINGS, STITCH_IMAGES } from './data/gameData';
-import { GameSettings, MatchSelection, ScreenId, SuperstarId } from './types/game';
+import { CLUBS, DEFAULT_SETTINGS, STITCH_IMAGES } from './data/gameData';
+import { useOnlineStatus } from './hooks/useOnlineStatus';
+import { usePWAInstall } from './hooks/usePWAInstall';
+import { ClubId, GameSettings, MatchSelection, ScreenId, SuperstarId } from './types/game';
 import { soundFx } from './utils/soundFx';
 
-const SETTINGS_STORAGE_KEY = 'ik_fc_2026_settings_v2';
-const SELECTION_STORAGE_KEY = 'ik_fc_2026_selection_v1';
+const SETTINGS_STORAGE_KEY = 'ik_fc_2026_settings_v3';
+const SELECTION_STORAGE_KEY = 'ik_fc_2026_selection_v2';
 
 const DEFAULT_SELECTION: MatchSelection = {
   userClub: 'real_madrid',
@@ -37,6 +39,17 @@ export default function App() {
   const [screen, setScreen] = useState<ScreenId>('MAIN_MENU');
   const [bgImgErr, setBgImgErr] = useState(false);
 
+  const isOnline = useOnlineStatus();
+  const {
+    canPromptInstall,
+    isInstalled,
+    isIOS,
+    offlineState,
+    downloadProgress,
+    promptInstall,
+    downloadOfflineGame,
+  } = usePWAInstall();
+
   const [settings, setSettings] = useState<GameSettings>(() =>
     loadStored(SETTINGS_STORAGE_KEY, DEFAULT_SETTINGS)
   );
@@ -46,6 +59,7 @@ export default function App() {
 
   useEffect(() => {
     soundFx.setEnabled(settings.soundEnabled);
+    soundFx.setVolume(settings.masterVolume ?? 0.85);
     try {
       localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
     } catch {
@@ -69,6 +83,18 @@ export default function App() {
     setSelection((prev) => ({ ...prev, ...patch }));
   };
 
+  const handleSelectClub = (clubId: ClubId) => {
+    const clubDefaultFormation = CLUBS[clubId].defaultFormation;
+    const star = clubId === 'real_madrid' ? 'ronaldo' : 'messi';
+    handleUpdateSelection({
+      userClub: clubId,
+      featuredSuperstar: star,
+      captainId: star,
+      formation: clubDefaultFormation,
+      userLineupIds: undefined,
+    });
+  };
+
   const handleSelectSuperstar = (star: SuperstarId) => {
     if (star === 'ronaldo') {
       handleUpdateSelection({
@@ -76,6 +102,7 @@ export default function App() {
         userClub: 'real_madrid',
         captainId: 'ronaldo',
         formation: '4-2-3-1',
+        userLineupIds: undefined,
       });
     } else {
       handleUpdateSelection({
@@ -83,6 +110,7 @@ export default function App() {
         userClub: 'fc_barcelona',
         captainId: 'messi',
         formation: '4-3-3',
+        userLineupIds: undefined,
       });
     }
   };
@@ -101,6 +129,7 @@ export default function App() {
       <MatchEngine
         selection={selection}
         settings={settings}
+        onUpdateSelection={handleUpdateSelection}
         onExitToMenu={() => setScreen('MAIN_MENU')}
         onToggleSound={handleToggleSound}
       />
@@ -109,15 +138,14 @@ export default function App() {
 
   return (
     <div className="relative min-h-screen w-full overflow-x-hidden bg-dark-surface flex flex-col justify-between">
-      {/* Full-Bleed Cinematic Stadium Background + Directional Scrims */}
-      <div className="fixed inset-0 z-0 pointer-events-none">
+      {/* Animated Football Stadium Backdrop + Broadcast Lighting Atmosphere */}
+      <div className="fixed inset-0 z-0 pointer-events-none overflow-hidden">
         {!bgImgErr ? (
           <img
             src={STITCH_IMAGES.stadiumNightBg}
             alt="International football stadium at night under floodlights"
-            referrerPolicy="no-referrer"
             onError={() => setBgImgErr(true)}
-            className="w-full h-full object-cover object-center opacity-55"
+            className="w-full h-full object-cover object-center opacity-55 scale-[1.03] animate-[pulse_12s_ease-in-out_infinite]"
           />
         ) : (
           <div className="w-full h-full bg-gradient-to-br from-dark-surface-container-lowest via-dark-surface to-dark-surface-container-high" />
@@ -130,6 +158,9 @@ export default function App() {
         currentScreen={screen}
         userClub={selection.userClub}
         settings={settings}
+        isOnline={isOnline}
+        offlineState={offlineState}
+        isInstalled={isInstalled}
         onNavigate={setScreen}
         onToggleSound={handleToggleSound}
       />
@@ -138,7 +169,16 @@ export default function App() {
         <MainMenu
           selection={selection}
           settings={settings}
+          isOnline={isOnline}
+          canPromptInstall={canPromptInstall}
+          isInstalled={isInstalled}
+          isIOS={isIOS}
+          offlineState={offlineState}
+          downloadProgress={downloadProgress}
+          onPromptInstall={promptInstall}
+          onDownloadOfflineGame={downloadOfflineGame}
           onSelectSuperstar={handleSelectSuperstar}
+          onSelectClub={handleSelectClub}
           onNavigate={setScreen}
           onStartMatch={() => setScreen('MATCH')}
         />

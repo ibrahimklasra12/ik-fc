@@ -13,6 +13,9 @@ export type DifficultyLevel = 'semi_pro' | 'world_class' | 'legendary';
 export type FormationId = '4-2-3-1' | '4-3-3' | '4-4-2';
 export type KitVariant = 'home' | 'away';
 export type StadiumId = 'bernabeu_night' | 'camp_nou_evening' | 'mestalla_rain';
+export type GraphicsQuality = 'auto' | 'ultra' | 'high' | 'medium';
+export type CameraDistance = 'close' | 'standard' | 'wide';
+export type ControlsScale = 'compact' | 'standard' | 'large';
 
 export interface PlayerProfile {
   id: string;
@@ -81,7 +84,11 @@ export interface GameSettings {
   varEnabled: boolean;
   slowMoReplayEnabled: boolean;
   soundEnabled: boolean;
+  masterVolume: number;
   touchControlsMode: 'auto' | 'always_on' | 'off';
+  controlsScale: ControlsScale;
+  graphicsQuality: GraphicsQuality;
+  cameraDistance: CameraDistance;
 }
 
 export interface MatchSelection {
@@ -92,4 +99,5 @@ export interface MatchSelection {
   awayKit: KitVariant;
   formation: FormationId;
   stadiumId: StadiumId;
+  userLineupIds?: string[];
 }

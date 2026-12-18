@@ -1,12 +1,11 @@
 import { ClubConfig, ClubId, GameSettings, PlayerProfile, StadiumProfile } from '../types/game';
 
+const BASE = typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL ? import.meta.env.BASE_URL : '/ik-fc/';
+
 export const STITCH_IMAGES = {
-  stadiumNightBg:
-    'https://lh3.googleusercontent.com/aida/ALJJyrBM42OqzKhINiaUAytzGNyEwFjCnaLE6KAKRe8eJe95OtxRLTlY-etx0F7Q5aAS--UeAZ0IRJ_as6QeJWg3LKSPvEsY_IlsattQPEo3-hLbG9BBkjOK8cTbwZPUiJH_v7FHk49BzKw3QsKH9nQutVIRz7YmlB-rPMA89HT3_0pa-Mkkwfo_93Q8EA3DjEzxq1jk0ufti2EYLrgvicvWWbN1hXLe09NFPCszq6iA2aTyuQAPm-PTW9tzfBg',
-  ronaldoHero:
-    'https://lh3.googleusercontent.com/aida/ALJJyrB5Xoslv_ZwKK4_j18zCJ0ywv__P8AiycUZeNezgzjGltOg0-i4EepDb4UJGW8MljsvQ0zMxYHQSz55QW1l9TsWwo5OUFG-9AB6JklOEfe0wvyWilmpR5wxRsoSOdhVSuJG5BecawtjA3CWqJPw463YzLieL0g8I5URjv9Ll-s7lSo8y9IaagpWLk7-BNcR5-u5-0OFdxoq60QqSvsAjc04csWl9KbO5zmalvvBdZmF_RzAf2LpysP_aJ5l2w',
-  messiHero:
-    'https://lh3.googleusercontent.com/aida/ALJJyrDd5u0ochYU1PUDEmx291GUzGnTaCg1U9bTkZwBaarqUcygh9BrtO_K2IN49YfUsaBUqX7ZYXRJ7B7DP3yNSwz3miBRU4n7MF2FrHbgsfZYl6tEqqGnVM47M5qIrpk2m2A01i4J_yp-oBC5BCf4YcIdiS6D-BW59GM7ASeQj28LZnDtkYjE5Pp7go26Mr3N4j4A2ND7vdo0PSm_HJBeKPU_5Ti4r8E6ZG9GLweZ6HOUk_rNNCDzoOTnF7g',
+  stadiumNightBg: `${BASE}images/stadium-bg.jpg`,
+  ronaldoHero: `${BASE}images/ronaldo-hero.jpg`,
+  messiHero: `${BASE}images/messi-hero.jpg`,
 };
 
 export const CLUBS: Record<ClubId, ClubConfig> = {
@@ -49,7 +48,7 @@ export const CLUBS: Record<ClubId, ClubConfig> = {
 };
 
 export const PLAYERS: PlayerProfile[] = [
-  // REAL MADRID 2011-12
+  // REAL MADRID 2011-12 (Starters + Impact Substitutes)
   {
     id: 'ronaldo',
     name: 'Cristiano Ronaldo',
@@ -149,8 +148,51 @@ export const PLAYERS: PlayerProfile[] = [
     signatureCelebration: 'Double Fist Roar',
     preferredFoot: 'Left',
   },
+  // Real Madrid Bench Substitutes
+  {
+    id: 'higuain',
+    name: 'Gonzalo Higuaín',
+    shortName: 'Higuaín',
+    clubId: 'real_madrid',
+    number: 20,
+    position: 'ST',
+    role: 'FWD',
+    nationality: 'Argentina',
+    ovr: 86,
+    stats: { pac: 85, sho: 89, dri: 83, pas: 75, def: 32, phy: 78 },
+    signatureCelebration: 'Fist Slide',
+    preferredFoot: 'Right',
+  },
+  {
+    id: 'kaka',
+    name: 'Ricardo Kaká',
+    shortName: 'Kaká',
+    clubId: 'real_madrid',
+    number: 8,
+    position: 'CAM',
+    role: 'MID',
+    nationality: 'Brazil',
+    ovr: 87,
+    stats: { pac: 85, sho: 84, dri: 88, pas: 87, def: 38, phy: 73 },
+    signatureCelebration: 'Skyward Hands',
+    preferredFoot: 'Right',
+  },
+  {
+    id: 'pepe',
+    name: 'Képler Pepe',
+    shortName: 'Pepe',
+    clubId: 'real_madrid',
+    number: 3,
+    position: 'CB',
+    role: 'DEF',
+    nationality: 'Portugal',
+    ovr: 86,
+    stats: { pac: 79, sho: 55, dri: 68, pas: 72, def: 88, phy: 89 },
+    signatureCelebration: 'Chest Thump',
+    preferredFoot: 'Right',
+  },
 
-  // FC BARCELONA 2011-12
+  // FC BARCELONA 2011-12 (Starters + Impact Substitutes)
   {
     id: 'messi',
     name: 'Lionel Messi',
@@ -250,6 +292,49 @@ export const PLAYERS: PlayerProfile[] = [
     signatureCelebration: 'Glove Clench',
     preferredFoot: 'Right',
   },
+  // FC Barcelona Bench Substitutes
+  {
+    id: 'fabregas',
+    name: 'Cesc Fàbregas',
+    shortName: 'Fàbregas',
+    clubId: 'fc_barcelona',
+    number: 4,
+    position: 'CAM',
+    role: 'MID',
+    nationality: 'Spain',
+    ovr: 88,
+    stats: { pac: 76, sho: 83, dri: 87, pas: 91, def: 64, phy: 76 },
+    signatureCelebration: 'Two-Finger Salute',
+    preferredFoot: 'Right',
+  },
+  {
+    id: 'pedro',
+    name: 'Pedro Rodríguez',
+    shortName: 'Pedro',
+    clubId: 'fc_barcelona',
+    number: 17,
+    position: 'LW',
+    role: 'FWD',
+    nationality: 'Spain',
+    ovr: 85,
+    stats: { pac: 89, sho: 83, dri: 86, pas: 81, def: 42, phy: 66 },
+    signatureCelebration: 'Corner Flag Sprint',
+    preferredFoot: 'Both',
+  },
+  {
+    id: 'pique',
+    name: 'Gerard Piqué',
+    shortName: 'Piqué',
+    clubId: 'fc_barcelona',
+    number: 3,
+    position: 'CB',
+    role: 'DEF',
+    nationality: 'Spain',
+    ovr: 87,
+    stats: { pac: 74, sho: 62, dri: 72, pas: 80, def: 88, phy: 86 },
+    signatureCelebration: 'Double Peace Sign',
+    preferredFoot: 'Right',
+  },
 ];
 
 export const STADIUMS: StadiumProfile[] = [
@@ -301,5 +386,9 @@ export const DEFAULT_SETTINGS: GameSettings = {
   varEnabled: true,
   slowMoReplayEnabled: true,
   soundEnabled: true,
+  masterVolume: 0.85,
   touchControlsMode: 'always_on',
+  controlsScale: 'standard',
+  graphicsQuality: 'auto',
+  cameraDistance: 'standard',
 };

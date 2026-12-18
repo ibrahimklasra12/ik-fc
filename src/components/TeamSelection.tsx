@@ -1,6 +1,6 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { CLUBS, PLAYERS } from '../data/gameData';
-import { ClubId, FormationId, KitVariant, MatchSelection } from '../types/game';
+import { ClubId, FormationId, KitVariant, MatchSelection, PlayerProfile } from '../types/game';
 import { soundFx } from '../utils/soundFx';
 
 interface TeamSelectionProps {
@@ -55,25 +55,52 @@ const FORMATIONS: { id: FormationId; label: string; style: string; nodes: { x: n
   },
 ];
 
+function getClubLineupAndBench(clubId: ClubId, customIds?: string[]) {
+  const squad = PLAYERS.filter((p) => p.clubId === clubId);
+  const gk = squad.find((p) => p.role === 'GK') ?? squad[0];
+  const defaultStarters = [
+    gk,
+    ...squad.filter((p) => p.id !== gk.id).slice(0, 6),
+  ];
+
+  let starters: PlayerProfile[] = defaultStarters;
+  if (customIds && customIds.length >= 7) {
+    const resolved = customIds
+      .map((id) => squad.find((p) => p.id === id))
+      .filter((p): p is PlayerProfile => !!p);
+    if (resolved.length === 7 && resolved.some((p) => p.role === 'GK')) {
+      starters = resolved;
+    }
+  }
+
+  const starterIdSet = new Set(starters.map((p) => p.id));
+  const bench = squad.filter((p) => !starterIdSet.has(p.id));
+  return { starters, bench };
+}
+
 export const TeamSelection: React.FC<TeamSelectionProps> = ({
   selection,
   onUpdateSelection,
   onStartMatch,
   onBack,
 }) => {
+  const [swapCandidateId, setSwapCandidateId] = useState<string | null>(null);
   const userClub = CLUBS[selection.userClub];
-  const squad = PLAYERS.filter((p) => p.clubId === selection.userClub);
+  const { starters, bench } = getClubLineupAndBench(selection.userClub, selection.userLineupIds);
   const activeFormation = FORMATIONS.find((f) => f.id === selection.formation) ?? FORMATIONS[0];
 
   const handleSelectClub = (clubId: ClubId) => {
     soundFx.playConfirm();
+    setSwapCandidateId(null);
     const clubDefaultFormation = CLUBS[clubId].defaultFormation;
     const clubStar = clubId === 'real_madrid' ? 'ronaldo' : 'messi';
+    const { starters: nextStarters } = getClubLineupAndBench(clubId);
     onUpdateSelection({
       userClub: clubId,
       featuredSuperstar: clubStar,
       captainId: clubStar,
       formation: clubDefaultFormation,
+      userLineupIds: nextStarters.map((p) => p.id),
     });
   };
 
@@ -81,6 +108,47 @@ export const TeamSelection: React.FC<TeamSelectionProps> = ({
     soundFx.playClick();
     onUpdateSelection({ homeKit: kit });
   };
+
+  const handlePlayerSwapClick = (player: PlayerProfile) => {
+    if (player.role === 'GK') return; // GK remains fixed for position safety
+    soundFx.playClick();
+    if (!swapCandidateId) {
+      setSwapCandidateId(player.id);
+      return;
+    }
+    if (swapCandidateId === player.id) {
+      setSwapCandidateId(null);
+      return;
+    }
+
+    const firstIsStarter = starters.some((s) => s.id === swapCandidateId);
+    const secondIsStarter = starters.some((s) => s.id === player.id);
+
+    if (firstIsStarter !== secondIsStarter) {
+      const starterId = firstIsStarter ? swapCandidateId : player.id;
+      const benchId = firstIsStarter ? player.id : swapCandidateId;
+      const nextIds = starters.map((s) => (s.id === starterId ? benchId : s.id));
+      const updatedCaptain = selection.captainId === starterId ? benchId : selection.captainId;
+      onUpdateSelection({ userLineupIds: nextIds, captainId: updatedCaptain });
+      soundFx.playConfirm();
+    } else if (firstIsStarter && secondIsStarter) {
+      // Reorder two starters on tactical shape
+      const idxA = starters.findIndex((s) => s.id === swapCandidateId);
+      const idxB = starters.findIndex((s) => s.id === player.id);
+      if (idxA > 0 && idxB > 0) {
+        const nextIds = starters.map((s) => s.id);
+        [nextIds[idxA], nextIds[idxB]] = [nextIds[idxB], nextIds[idxA]];
+        onUpdateSelection({ userLineupIds: nextIds });
+        soundFx.playConfirm();
+      }
+    }
+    setSwapCandidateId(null);
+  };
+
+  // Pitch node mapping expects GK at node 0 and outfield ordered forward-to-back like MatchEngine
+  const gkPlayer = starters.find((p) => p.role === 'GK') ?? starters[0];
+  const outfieldStarters = starters.filter((p) => p.id !== gkPlayer.id).slice().reverse();
+  const pitchMappedPlayers = [gkPlayer, ...outfieldStarters];
 
   return (
     <main className="relative z-10 flex-1 w-full px-4 sm:px-page-margin py-gutter-lg grid grid-cols-12 gap-gutter-lg lg:gap-gutter-xl items-stretch">
@@ -240,7 +308,7 @@ export const TeamSelection: React.FC<TeamSelectionProps> = ({
         </div>
       </section>
 
-      {/* Right: Live Tactical Pitch & 7v7 Matchday Squad */}
+      {/* Right: Live Tactical Pitch, Starting Lineup & Substitutions */}
       <section className="col-span-12 lg:col-span-7 rounded-lg bg-dark-surface-container/95 border border-dark-outline-variant p-gutter-lg flex flex-col justify-between gap-gutter-md">
         <div className="flex items-center justify-between flex-wrap gap-2">
           <div>
@@ -248,14 +316,16 @@ export const TeamSelection: React.FC<TeamSelectionProps> = ({
               Tactical Shape • {activeFormation.label}
             </span>
             <h3 className="font-headline text-headline-md text-dark-on-surface uppercase">
-              {userClub.name} Matchday Lineup
+              Starting Lineup &amp; Substitutes
             </h3>
           </div>
-          <span className="font-mono text-mono-sm text-metallic-silver">7V7 BROADCAST ENGINE</span>
+          <span className="font-label text-xs text-metallic-silver uppercase">
+            {swapCandidateId ? 'Select player to complete substitution' : 'Tap any outfield player + sub to swap'}
+          </span>
         </div>
 
         {/* Tactical Pitch Visual */}
-        <div className="relative w-full h-56 sm:h-64 rounded-md overflow-hidden border border-dark-outline-variant bg-[#115836]">
+        <div className="relative w-full h-48 sm:h-56 rounded-md overflow-hidden border border-dark-outline-variant bg-[#115836]">
           <svg viewBox="0 0 100 60" className="w-full h-full" preserveAspectRatio="none" aria-hidden="true">
             <rect x="0" y="0" width="100" height="60" fill="#125C38" />
             {[0, 20, 40, 60, 80].map((x) => (
@@ -269,7 +339,7 @@ export const TeamSelection: React.FC<TeamSelectionProps> = ({
           </svg>
 
           {activeFormation.nodes.map((node, idx) => {
-            const player = squad[idx] ?? squad[0];
+            const player = pitchMappedPlayers[idx] ?? pitchMappedPlayers[0];
             const isGk = node.label === 'GK';
             const kitBg = isGk
               ? userClub.colors.gkPrimary
@@ -301,25 +371,74 @@ export const TeamSelection: React.FC<TeamSelectionProps> = ({
           })}
         </div>
 
-        {/* Squad Roster List */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm">
-          {squad.map((player) => (
-            <div
-              key={player.id}
-              className="rounded-sm bg-dark-surface-container-low border border-dark-outline-variant/80 px-gutter-md py-gutter-sm flex items-center justify-between gap-2"
-            >
-              <div className="flex items-center gap-gutter-sm min-w-0">
-                <span className="font-mono text-mono-sm text-electric-blue tabular-nums w-6">#{player.number}</span>
-                <div className="min-w-0">
-                  <div className="font-title text-sm text-dark-on-surface truncate">{player.name}</div>
-                  <div className="font-label text-[11px] text-dark-on-surface-variant uppercase">
-                    {player.position} • {player.nationality}
+        {/* Starting 7 Squad List */}
+        <div className="flex flex-col gap-2">
+          <div className="font-label text-xs text-electric-blue uppercase tracking-wider">Starting Lineup (7)</div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm">
+            {starters.map((player) => {
+              const selectedForSwap = swapCandidateId === player.id;
+              return (
+                <button
+                  key={player.id}
+                  type="button"
+                  disabled={player.role === 'GK'}
+                  onClick={() => handlePlayerSwapClick(player)}
+                  className={`rounded-sm border px-gutter-md py-2 flex items-center justify-between gap-2 text-left transition-colors ${
+                    selectedForSwap
+                      ? 'bg-electric-blue/15 border-electric-blue'
+                      : player.role === 'GK'
+                      ? 'bg-dark-surface-container-low/70 border-dark-outline-variant/60 cursor-default'
+                      : 'bg-dark-surface-container-low border-dark-outline-variant/80 hover:border-electric-blue cursor-pointer'
+                  }`}
+                >
+                  <div className="flex items-center gap-gutter-sm min-w-0">
+                    <span className="font-mono text-mono-sm text-electric-blue tabular-nums w-6">#{player.number}</span>
+                    <div className="min-w-0">
+                      <div className="font-title text-sm text-dark-on-surface truncate">{player.name}</div>
+                      <div className="font-label text-[11px] text-dark-on-surface-variant uppercase">
+                        {player.role} · {player.position}
+                      </div>
+                    </div>
                   </div>
-                </div>
-              </div>
-              <span className="font-mono text-title-md text-dark-on-surface tabular-nums shrink-0">{player.ovr}</span>
-            </div>
-          ))}
+                  <span className="font-mono text-title-md text-dark-on-surface tabular-nums shrink-0">{player.ovr}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Bench Substitutes */}
+        <div className="flex flex-col gap-2 pt-1 border-t border-dark-outline-variant/60">
+          <div className="font-label text-xs text-metallic-silver uppercase tracking-wider">
+            Substitutes Bench ({bench.length})
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-gutter-sm">
+            {bench.map((sub) => {
+              const selectedForSwap = swapCandidateId === sub.id;
+              return (
+                <button
+                  key={sub.id}
+                  type="button"
+                  onClick={() => handlePlayerSwapClick(sub)}
+                  className={`rounded-sm border px-3 py-2 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ${
+                    selectedForSwap
+                      ? 'bg-electric-blue/15 border-electric-blue'
+                      : 'bg-dark-surface-container-lowest border-dark-outline-variant hover:border-electric-blue'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="font-title text-xs text-dark-on-surface truncate">
+                      #{sub.number} {sub.shortName}
+                    </div>
+                    <div className="font-label text-[10px] text-metallic-silver uppercase">
+                      {sub.role} · {sub.position}
+                    </div>
+                  </div>
+                  <span className="font-mono text-sm text-electric-blue tabular-nums shrink-0">{sub.ovr}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       </section>
     </main>

@@ -1,6 +1,12 @@
 import React from 'react';
 import { DEFAULT_SETTINGS } from '../data/gameData';
-import { DifficultyLevel, GameSettings } from '../types/game';
+import {
+  CameraDistance,
+  ControlsScale,
+  DifficultyLevel,
+  GameSettings,
+  GraphicsQuality,
+} from '../types/game';
 import { soundFx } from '../utils/soundFx';
 
 interface SettingsScreenProps {
@@ -16,7 +22,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   onResetDefaults,
   onBack,
 }) => {
-
   const difficulties: { id: DifficultyLevel; label: string }[] = [
     { id: 'semi_pro', label: 'Semi-Pro' },
     { id: 'world_class', label: 'World Class' },
@@ -25,18 +30,89 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
   const durations: (60 | 90 | 150)[] = [60, 90, 150];
 
+  const graphicsOptions: { id: GraphicsQuality; label: string }[] = [
+    { id: 'auto', label: 'Auto' },
+    { id: 'ultra', label: 'Ultra' },
+    { id: 'high', label: 'High' },
+    { id: 'medium', label: 'Medium' },
+  ];
+
+  const cameraDistances: { id: CameraDistance; label: string }[] = [
+    { id: 'close', label: 'Close' },
+    { id: 'standard', label: 'Broadcast' },
+    { id: 'wide', label: 'Wide' },
+  ];
+
+  const controlScales: { id: ControlsScale; label: string }[] = [
+    { id: 'compact', label: 'Compact' },
+    { id: 'standard', label: 'Standard' },
+    { id: 'large', label: 'Large' },
+  ];
+
   return (
     <main className="relative z-10 flex-1 w-full px-4 sm:px-page-margin py-gutter-lg grid grid-cols-12 gap-gutter-lg lg:gap-gutter-xl items-stretch">
-      {/* Left: Switching & Controls */}
+      {/* Left: Graphics, Camera & Game Controls */}
       <section className="col-span-12 lg:col-span-6 rounded-lg bg-dark-surface-container/95 border border-dark-outline-variant p-gutter-lg flex flex-col justify-between gap-gutter-md">
         <div className="flex flex-col gap-gutter-md">
           <div>
             <span className="font-label text-label-sm text-electric-blue uppercase tracking-widest">
-              Control Assist &amp; Input
+              Graphics, Camera &amp; Game Controls
             </span>
             <h2 className="font-headline text-headline-lg text-dark-on-surface uppercase tracking-tight">
-              Match Settings
+              Display &amp; Controls
             </h2>
+          </div>
+
+          {/* Graphics Quality Settings */}
+          <div className="flex flex-col gap-gutter-sm">
+            <label className="font-label text-label-sm text-metallic-silver uppercase tracking-wider">
+              Graphics Settings (3D Stadium, Grass &amp; Bloom)
+            </label>
+            <div className="grid grid-cols-4 gap-gutter-sm">
+              {graphicsOptions.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    soundFx.playClick();
+                    onUpdateSettings({ graphicsQuality: opt.id });
+                  }}
+                  className={`px-2 py-2.5 rounded border font-label text-label-sm uppercase cursor-pointer transition-colors ${
+                    settings.graphicsQuality === opt.id
+                      ? 'bg-electric-blue border-electric-blue text-dark-on-primary-container'
+                      : 'bg-dark-surface-container-low border-dark-outline-variant text-dark-on-surface hover:border-electric-blue'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* TV Broadcast Camera Distance */}
+          <div className="flex flex-col gap-gutter-sm">
+            <label className="font-label text-label-sm text-metallic-silver uppercase tracking-wider">
+              TV Broadcast Camera Distance
+            </label>
+            <div className="grid grid-cols-3 gap-gutter-sm">
+              {cameraDistances.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    soundFx.playClick();
+                    onUpdateSettings({ cameraDistance: opt.id });
+                  }}
+                  className={`px-gutter-sm py-2.5 rounded border font-label text-label-sm uppercase cursor-pointer transition-colors ${
+                    settings.cameraDistance === opt.id
+                      ? 'bg-electric-blue border-electric-blue text-dark-on-primary-container'
+                      : 'bg-dark-surface-container-low border-dark-outline-variant text-dark-on-surface hover:border-electric-blue'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
           </div>
 
           {/* Player Switching */}
@@ -57,33 +133,60 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             </div>
           </div>
 
-          {/* Two-Thumb Touch Overlay */}
-          <div className="flex flex-col gap-gutter-sm">
-            <label className="font-label text-label-sm text-metallic-silver uppercase tracking-wider">
-              On-Screen Two-Thumb Touch Pad
-            </label>
-            <div className="grid grid-cols-3 gap-gutter-sm">
-              {([
-                { id: 'auto', label: 'Auto (Touch)' },
-                { id: 'always_on', label: 'Always On' },
-                { id: 'off', label: 'Hidden' },
-              ] as const).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => {
-                    soundFx.playClick();
-                    onUpdateSettings({ touchControlsMode: opt.id });
-                  }}
-                  className={`px-gutter-sm py-gutter-sm rounded border font-label text-label-sm uppercase cursor-pointer transition-colors ${
-                    settings.touchControlsMode === opt.id
-                      ? 'bg-electric-blue border-electric-blue text-dark-on-primary-container'
-                      : 'bg-dark-surface-container-low border-dark-outline-variant text-dark-on-surface hover:border-electric-blue'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
+          {/* Two-Thumb Touch Overlay & Button Scale */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md">
+            <div className="flex flex-col gap-gutter-sm">
+              <label className="font-label text-label-sm text-metallic-silver uppercase tracking-wider">
+                Touch Controls
+              </label>
+              <div className="grid grid-cols-3 gap-1.5">
+                {([
+                  { id: 'auto', label: 'Auto' },
+                  { id: 'always_on', label: 'On' },
+                  { id: 'off', label: 'Off' },
+                ] as const).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      soundFx.playClick();
+                      onUpdateSettings({ touchControlsMode: opt.id });
+                    }}
+                    className={`px-2 py-2 rounded border font-label text-xs uppercase cursor-pointer transition-colors ${
+                      settings.touchControlsMode === opt.id
+                        ? 'bg-electric-blue border-electric-blue text-dark-on-primary-container'
+                        : 'bg-dark-surface-container-low border-dark-outline-variant text-dark-on-surface hover:border-electric-blue'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-gutter-sm">
+              <label className="font-label text-label-sm text-metallic-silver uppercase tracking-wider">
+                Touch Button Size
+              </label>
+              <div className="grid grid-cols-3 gap-1.5">
+                {controlScales.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      soundFx.playClick();
+                      onUpdateSettings({ controlsScale: opt.id });
+                    }}
+                    className={`px-2 py-2 rounded border font-label text-xs uppercase cursor-pointer transition-colors ${
+                      settings.controlsScale === opt.id
+                        ? 'bg-electric-blue border-electric-blue text-dark-on-primary-container'
+                        : 'bg-dark-surface-container-low border-dark-outline-variant text-dark-on-surface hover:border-electric-blue'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
         </div>
@@ -96,23 +199,47 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             <span className="font-mono text-dark-on-surface">Space / J</span> · Shoot / Tackle:{' '}
             <span className="font-mono text-dark-on-surface">K / Enter</span> · Sprint:{' '}
             <span className="font-mono text-dark-on-surface">Shift</span> · Skill:{' '}
-            <span className="font-mono text-dark-on-surface">E</span> · Player Switch:{' '}
-            <span className="font-mono text-dark-on-surface">Q</span> · TV Camera:{' '}
+            <span className="font-mono text-dark-on-surface">E</span> · Switch:{' '}
+            <span className="font-mono text-dark-on-surface">Q</span> · Camera:{' '}
             <span className="font-mono text-dark-on-surface">C</span>
           </p>
         </div>
       </section>
 
-      {/* Right: Match Rules, VAR, Replays */}
+      {/* Right: Sound Settings, Match Rules, VAR, Replays */}
       <section className="col-span-12 lg:col-span-6 rounded-lg bg-dark-surface-container/95 border border-dark-outline-variant p-gutter-lg flex flex-col justify-between gap-gutter-md">
         <div className="flex flex-col gap-gutter-md">
           <div>
             <span className="font-label text-label-sm text-metallic-silver uppercase tracking-widest">
-              Broadcast &amp; Officiating
+              Sound Settings &amp; Match Rules
             </span>
             <h3 className="font-headline text-headline-md text-dark-on-surface uppercase">
-              Rules &amp; Broadcast
+              Audio &amp; Officiating
             </h3>
+          </div>
+
+          {/* Sound Volume Slider */}
+          <div className="rounded-md bg-dark-surface-container-low border border-dark-outline-variant p-gutter-md flex flex-col gap-2">
+            <div className="flex items-center justify-between">
+              <span className="font-label text-label-sm text-metallic-silver uppercase tracking-wider">
+                Master Audio Volume
+              </span>
+              <span className="font-mono text-sm text-electric-blue tabular-nums">
+                {settings.soundEnabled ? `${Math.round(settings.masterVolume * 100)}%` : 'MUTED'}
+              </span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={Math.round(settings.masterVolume * 100)}
+              onChange={(e) => {
+                const vol = Number(e.target.value) / 100;
+                onUpdateSettings({ masterVolume: vol, soundEnabled: vol > 0 });
+              }}
+              aria-label="Master Audio Volume"
+              className="w-full accent-[#00A3FF] cursor-pointer"
+            />
           </div>
 
           {/* Difficulty */}
@@ -185,7 +312,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               {
                 key: 'soundEnabled' as const,
                 title: 'Match Audio & Whistle FX',
-                desc: 'Synthesized crowd horn, kicks, referee whistle, and VAR alerts.',
+                desc: 'Crowd goal horn, ball kicks, referee whistle, and VAR alerts.',
                 icon: 'volume_up',
               },
             ].map((item) => {
