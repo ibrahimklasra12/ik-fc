@@ -11,13 +11,6 @@ class SoundEffects {
     this.enabled = value;
     if (!value) {
       this.stopAmbience();
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        try {
-          window.speechSynthesis.cancel();
-        } catch {
-          // Ignore speech synthesis errors
-        }
-      }
     } else {
       this.syncAmbienceGain();
     }
@@ -435,21 +428,6 @@ class SoundEffects {
       osc.start(now);
       osc.stop(now + 0.78);
     });
-  }
-
-  announceCommentary(phrase: string) {
-    if (!this.enabled || this.volume <= 0.05) return;
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-    try {
-      window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(phrase);
-      utter.rate = 1.15;
-      utter.pitch = 1.08;
-      utter.volume = Math.min(1, this.volume);
-      window.speechSynthesis.speak(utter);
-    } catch {
-      // Safe no-op if browser blocks TTS
-    }
   }
 }
 

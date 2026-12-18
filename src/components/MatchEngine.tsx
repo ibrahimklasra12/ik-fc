@@ -4,7 +4,6 @@ import {
   CLUBS,
   GOAL_BANNER_PRIMARY,
   GOAL_BANNER_SECONDARY,
-  GOAL_COMMENTARY_LINES,
   PLAYERS,
   STADIUMS,
 } from '../data/gameData';
@@ -125,6 +124,8 @@ interface SimPlayer {
   diveTimer: number;
   yellowCount: number;
   sentOff: boolean;
+  controlSettleTimer: number;
+  decisionWaitTimer: number;
   phaseOffset: number;
   signatureCelebration: string;
 }
@@ -468,6 +469,8 @@ function buildTeamEntities(
       diveTimer: 0,
       yellowCount: 0,
       sentOff: false,
+      controlSettleTimer: 0,
+      decisionWaitTimer: 0,
       phaseOffset: idx * 0.9,
       signatureCelebration: p.signatureCelebration,
     };
@@ -569,7 +572,6 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
     scorerName: string;
     number: number;
     celebration: string;
-    commentary: string;
     clubName: string;
     minute: number;
   } | null>(null);
@@ -605,6 +607,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
       knuckleDip: 0,
       curveSpin: 0,
       activeShotStyle: 'normal' as ShotStyle,
+      isShot: false,
     },
     keys: new Set<string>(),
     joystick: { active: false, dx: 0, dz: 0 },
@@ -620,7 +623,6 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
       scorerName: string;
       number: number;
       celebration: string;
-      commentary: string;
       clubName: string;
       minute: number;
     } | null,
@@ -860,6 +862,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
       sim.ball.ownerId = null;
       sim.ball.pendingOffsideReceiverId = null;
       sim.ball.pickupCooldown = 0.2;
+      sim.ball.isShot = false;
       sim.userPassKeepControlTimer = 0;
       sim.gkHoldTimer = 0;
 
@@ -1148,7 +1151,14 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
         ? bestTarget.z + bestTarget.vz * 0.28
         : actor.z + aimZ * 18;
       const passDist = distXZ(actor.x, actor.z, tx, tz);
-      const speed = clamp(18 + passDist * 0.68, 19, 36);
+      const underPressure = sim.players.some(
+        (o) => o.team !== actor.team && !o.sentOff && distXZ(actor.x, actor.z, o.x, o.z) < 3.6
+      );
+      const speed = clamp(
+        12.2 + passDist * 0.42 + (explicitTarget?.isThrough ? 1.8 : 0) + (underPressure ? 1.4 : 0),
+        12.8,
+        28.0
+      );
       const dirX = (tx - actor.x) / Math.max(0.1, passDist);
       const dirZ = (tz - actor.z) / Math.max(0.1, passDist);
 
@@ -1163,10 +1173,11 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
       sim.ball.pickupCooldown = 0.18;
       sim.ball.vx = dirX * speed;
       sim.ball.vz = dirZ * speed;
-      sim.ball.vy = passDist > 26 ? 5.6 : 1.0;
+      sim.ball.vy = passDist > 26 ? 4.8 : 0.8;
       sim.ball.curveSpin = 0;
       sim.ball.knuckleDip = 0;
       sim.ball.activeShotStyle = 'normal';
+      sim.ball.isShot = false;
       sim.ball.lastTouchTeam = actor.team;
       sim.ball.lastTouchPlayerId = actor.id;
       sim.lastPasserProfileId = actor.profileId;
@@ -1275,6 +1286,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
       sim.ball.knuckleDip = knuckleDip;
       sim.ball.curveSpin = curveSpin;
       sim.ball.activeShotStyle = style;
+      sim.ball.isShot = true;
       sim.ball.lastTouchTeam = actor.team;
       sim.ball.lastTouchPlayerId = actor.id;
 
@@ -1316,6 +1328,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
       sim.ball.knuckleDip = 0;
       sim.ball.curveSpin = 0;
       sim.ball.activeShotStyle = 'normal';
+      sim.ball.isShot = isShot;
       sim.ball.lastTouchTeam = actor.team;
       sim.ball.lastTouchPlayerId = actor.id;
 
@@ -1844,15 +1857,10 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
       sim.crowdExcitement = 1.0;
 
       const scoringClub = scoringTeam === 'user' ? userClub : aiClub;
-      const commentary =
-        scorer.profileId === 'ronaldo' && Math.random() < 0.55
-          ? 'RONALDOOOOO! SIUUUUUU!'
-          : GOAL_COMMENTARY_LINES[Math.floor(Math.random() * GOAL_COMMENTARY_LINES.length)];
       const overlayObj = {
         scorerName: scorer.name,
         number: scorer.number,
         celebration: scorer.signatureCelebration,
-        commentary,
         clubName: scoringTeam === 'user' ? scoringClub.name : aiDisplayName,
         minute,
       };
@@ -1878,15 +1886,62 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
       if (scorer.profileId === 'ronaldo') {
         soundFx.playSiuuuRoar();
       }
-      soundFx.announceCommentary(
-        `${GOAL_BANNER_PRIMARY} ${GOAL_BANNER_SECONDARY} Scored by ${scorer.name}!`
-      );
 
       const celebDur = scorer.profileId === 'ronaldo' ? 2.75 : 2.1;
       sim.phase = 'GOAL_CELEBRATION';
       sim.phaseTimer = celebDur;
       sim.replayGoalTeam = scoringTeam;
       setPhase('GOAL_CELEBRATION');
+    };
+
+    const assignBallPossession = (p: SimPlayer, fromSteal: boolean) => {
+      const sim = simRef.current;
+      const b = sim.ball;
+      b.ownerId = p.id;
+      b.isShot = false;
+      b.pendingOffsideReceiverId = null;
+      b.lastTouchTeam = p.team;
+      b.lastTouchPlayerId = p.id;
+      b.y = 0;
+      b.knuckleDip = 0;
+      b.curveSpin = 0;
+
+      let nearestOpp = Infinity;
+      for (const o of sim.players) {
+        if (o.team !== p.team && !o.sentOff) {
+          const d = distXZ(p.x, p.z, o.x, o.z);
+          if (d < nearestOpp) nearestOpp = d;
+        }
+      }
+
+      if (p.role === 'GK') {
+        sim.gkHoldTimer = 0.65;
+        p.controlSettleTimer = 0.45;
+        p.decisionWaitTimer = 0.35;
+      } else {
+        const heavyPressure = nearestOpp < 3.6;
+        const skillFactor = clamp((p.dri - 70) / 30, 0, 1);
+        p.controlSettleTimer = heavyPressure
+          ? 0.14 + Math.random() * 0.12
+          : (0.28 + Math.random() * 0.22) * (1 - skillFactor * 0.18);
+        if (heavyPressure) {
+          p.decisionWaitTimer = 0.16 + Math.random() * 0.26;
+        } else if (nearestOpp < 8.5) {
+          p.decisionWaitTimer = 0.55 + Math.random() * 0.65;
+        } else {
+          p.decisionWaitTimer = 0.95 + Math.random() * 1.15;
+        }
+        // Occasional crisp 1-2 touch build-up when receiving cleanly in midfield
+        if (!fromSteal && !heavyPressure && nearestOpp < 9.5 && Math.random() < 0.18) {
+          p.decisionWaitTimer = Math.min(p.decisionWaitTimer, 0.24);
+        }
+      }
+
+      if (p.team === 'user' && p.role !== 'GK' && autoPlayerControlRef.current) {
+        sim.activeUserId = p.id;
+        sim.userPassKeepControlTimer = 0;
+        sim.smartSwitchCooldown = 0.3;
+      }
     };
 
     const stepSimulation = (dt: number) => {
@@ -2401,6 +2456,8 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
         p.skillTimer = Math.max(0, p.skillTimer - dt);
         p.skillExitBoost = Math.max(0, p.skillExitBoost - dt);
         p.wrongFootTimer = Math.max(0, p.wrongFootTimer - dt);
+        p.controlSettleTimer = Math.max(0, p.controlSettleTimer - dt);
+        p.decisionWaitTimer = Math.max(0, p.decisionWaitTimer - dt);
         p.interactionTimer = Math.max(0, p.interactionTimer - dt);
         if (p.interactionTimer <= 0) p.interaction = null;
         p.tackleTimer = Math.max(0, p.tackleTimer - dt);
@@ -2536,44 +2593,86 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
           const teamPossessing = possTeam === team;
 
           if (hasBall) {
-            // 1. Intelligent Ball-Carrier Dribbling, Shooting & Open-Space Passing
+            // 1. Realistic Ball Control -> Observation -> Dribble / Pass / Shoot Decision
             const drib = computeSmartDribbleVector(p, sim.players, attackSign);
-            const carrySpd = baseSpeed * skillPaceMult * (drib.pressured ? 0.92 : 0.96);
-            p.vx = drib.dx * carrySpd;
-            p.vz = drib.dz * carrySpd;
-            p.targetYaw = Math.atan2(p.vx, p.vz);
-            p.lookAtAngle = 0;
-
-            if (drib.pressured && p.skillTimer <= 0 && p.stamina > 24 && p.dri >= 84 && Math.random() < 0.03) {
-              executeSkillMove(p);
+            let nearestOppDist = Infinity;
+            for (const o of sim.players) {
+              if (o.team !== team && !o.sentOff) {
+                const od = distXZ(p.x, p.z, o.x, o.z);
+                if (od < nearestOppDist) nearestOppDist = od;
+              }
             }
+            const heavyPressure = nearestOppDist < 3.1;
+            const targetGoalX = attackSign * PITCH_HALF_X;
+            const distToGoal = distXZ(p.x, p.z, targetGoalX, 0);
 
-            const decisionCd = team === 'user' ? sim.userMateDecisionCooldown : sim.aiDecisionCooldown;
-            if (decisionCd <= 0) {
+            if (p.controlSettleTimer > 0) {
+              // First touch: cushion & settle ball before choosing next action
+              const settleSpd = baseSpeed * skillPaceMult * 0.64;
+              p.vx = drib.dx * settleSpd;
+              p.vz = drib.dz * settleSpd;
+              p.targetYaw = Math.atan2(p.vx, p.vz);
+              p.lookAtAngle = Math.sin(sim.frameCounter * 0.12 + p.phaseOffset) * 0.32;
+
+              // Only emergency finish or immediate danger clearance happens before settling completes
+              if (distToGoal < 10.5) {
+                const tapInOpt = evaluateSmartShotOption(p, sim.players);
+                if (tapInOpt) {
+                  executeShoot(p, tapInOpt.power, tapInOpt.aimDz);
+                }
+              } else if (nearestOppDist < 1.85 && (p.x - ownGoalX) * attackSign < 22) {
+                const panicPass = evaluateBestPassOption(p, sim.players, sim.ball.x, sim.activeUserId);
+                if (panicPass) {
+                  executePass(p, panicPass.tx - p.x, panicPass.tz - p.z, {
+                    x: panicPass.tx,
+                    z: panicPass.tz,
+                    receiver: panicPass.target,
+                    isThrough: panicPass.isThrough,
+                  });
+                }
+              }
+            } else {
+              const carrySpd = baseSpeed * skillPaceMult * (drib.pressured ? 0.89 : 0.94);
+              p.vx = drib.dx * carrySpd;
+              p.vz = drib.dz * carrySpd;
+              p.targetYaw = Math.atan2(p.vx, p.vz);
+              p.lookAtAngle =
+                p.decisionWaitTimer > 0.18
+                  ? Math.sin(sim.frameCounter * 0.09 + p.phaseOffset) * 0.28
+                  : 0;
+
+              if (drib.pressured && p.skillTimer <= 0 && p.stamina > 24 && p.dri >= 84 && Math.random() < 0.025) {
+                executeSkillMove(p);
+              }
+
+              const decisionCd = team === 'user' ? sim.userMateDecisionCooldown : sim.aiDecisionCooldown;
               const shotOpt = evaluateSmartShotOption(p, sim.players);
-              if (shotOpt) {
-                if (team === 'user') sim.userMateDecisionCooldown = 0.55;
-                else sim.aiDecisionCooldown = 0.55;
+              if (shotOpt && (distToGoal < 14.5 || (p.decisionWaitTimer <= 0.32 && decisionCd <= 0))) {
+                if (team === 'user') sim.userMateDecisionCooldown = 0.65;
+                else sim.aiDecisionCooldown = 0.65;
                 executeShoot(p, shotOpt.power, shotOpt.aimDz);
-              } else {
+              } else if (p.decisionWaitTimer <= 0 || (heavyPressure && decisionCd <= 0)) {
                 const passOpt = evaluateBestPassOption(p, sim.players, sim.ball.x, sim.activeUserId);
                 const shouldPassNow =
                   passOpt &&
-                  ((drib.pressured && passOpt.score > 2) ||
-                    (passOpt.isThrough && passOpt.score > 14) ||
+                  ((heavyPressure && passOpt.score > 1) ||
+                    (passOpt.isThrough && passOpt.score > 14.5) ||
                     (team === 'user' &&
                       passOpt.target.id === sim.activeUserId &&
-                      passOpt.score > 13) ||
-                    (passOpt.score > 18 && Math.random() < 0.14));
+                      passOpt.score > 11.5) ||
+                    passOpt.score > 16.5);
                 if (shouldPassNow && passOpt) {
-                  if (team === 'user') sim.userMateDecisionCooldown = 0.48;
-                  else sim.aiDecisionCooldown = 0.48;
+                  if (team === 'user') sim.userMateDecisionCooldown = 0.55;
+                  else sim.aiDecisionCooldown = 0.55;
                   executePass(p, passOpt.tx - p.x, passOpt.tz - p.z, {
                     x: passOpt.tx,
                     z: passOpt.tz,
                     receiver: passOpt.target,
                     isThrough: passOpt.isThrough,
                   });
+                } else {
+                  // Hold possession and keep probing with the ball rather than forcing an unnatural pass
+                  p.decisionWaitTimer = 0.45 + Math.random() * 0.55;
                 }
               }
             }
@@ -3063,12 +3162,8 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
 
               const stealRadius = opp.tackleTimer > 0 ? 1.85 : 1.05;
               if (distToBall < stealRadius && b.pickupCooldown <= 0) {
-                b.ownerId = opp.id;
                 b.pickupCooldown = 0.25;
-                b.lastTouchTeam = opp.team;
-                b.lastTouchPlayerId = opp.id;
                 owner.stunTimer = 0.35;
-                if (opp.role === 'GK') sim.gkHoldTimer = 0.52;
                 if (opp.tackleTimer > 0) {
                   opp.interaction = 'tackle_celebrate';
                   opp.interactionTimer = 0.95;
@@ -3085,11 +3180,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
                     supporter.interactionTimer = 0.95;
                   }
                 }
-                if (opp.team === 'user' && opp.role !== 'GK' && autoPlayerControlRef.current) {
-                  sim.activeUserId = opp.id;
-                  sim.userPassKeepControlTimer = 0;
-                  sim.smartSwitchCooldown = 0.35;
-                }
+                assignBallPossession(opp, true);
                 soundFx.playKick(0.35);
                 break;
               }
@@ -3157,6 +3248,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
             b.vx = -b.vx * 0.34 + (Math.random() - 0.5) * 3.5;
             b.vz = -b.vz * 0.34 + (Math.random() - 0.5) * 4.5;
             b.vy = 2.2;
+            b.isShot = false;
             b.pickupCooldown = 0.16;
             b.lastTouchTeam = shotBlocker.team;
             b.lastTouchPlayerId = shotBlocker.id;
@@ -3457,10 +3549,15 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
           }
         }
 
-        if (b.pickupCooldown <= 0 && b.y < 1.25) {
+        if (b.pickupCooldown <= 0 && b.y < 2.35) {
           for (const p of sim.players) {
             if (p.sentOff || p.stunTimer > 0) continue;
-            const grabDist = p.role === 'GK' ? 1.85 : 1.18;
+            const canReachHeight =
+              p.role === 'GK'
+                ? b.y < 1.35 || ((b.isShot || ballSpdXZ > 10.5) && b.y < 2.35)
+                : b.y < 1.25;
+            if (!canReachHeight) continue;
+            const grabDist = p.role === 'GK' ? 2.15 : 1.18;
             if (distXZ(p.x, p.z, b.x, b.z) < grabDist) {
               if (settings.varEnabled && b.pendingOffsideReceiverId === p.id) {
                 sim.stats.varChecks += 1;
@@ -3480,21 +3577,12 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
                 return;
               }
 
-              b.ownerId = p.id;
-              b.pendingOffsideReceiverId = null;
-              b.lastTouchTeam = p.team;
-              b.lastTouchPlayerId = p.id;
-              b.y = 0;
-              b.knuckleDip = 0;
-              b.curveSpin = 0;
-              if (p.role === 'GK') {
-                sim.gkHoldTimer = 0.52;
-              } else if (p.team === 'user' && autoPlayerControlRef.current) {
-                // AUTO PLAYER CONTROL = ON: immediately select teammate who receives/controls the ball
-                sim.activeUserId = p.id;
-                sim.userPassKeepControlTimer = 0;
-                sim.smartSwitchCooldown = 0.3;
+              const wasOpponentShot = b.isShot && b.lastTouchTeam !== p.team;
+              if (p.role === 'GK' && wasOpponentShot) {
+                sim.crowdExcitement = Math.min(1, sim.crowdExcitement + 0.22);
+                soundFx.playKick(0.45);
               }
+              assignBallPossession(p, false);
               break;
             }
           }

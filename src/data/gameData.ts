@@ -55,15 +55,6 @@ export const GAME_MODES: { id: GameModeId; title: string; subtitle: string; icon
 export const GOAL_BANNER_PRIMARY = 'WHAT A BEAUTIFUL GOAL!';
 export const GOAL_BANNER_SECONDARY = 'GOAL FOR IBRAHIM KLASRA FOOTBALL CLUB!';
 
-export const GOAL_COMMENTARY_LINES = [
-  'WHAT A BEAUTIFUL GOAL!',
-  'INCREDIBLE FINISH!',
-  'UNBELIEVABLE!',
-  'WHAT A STRIKE!',
-  'RONALDOOOOO!',
-  'SIUUUUUU!',
-];
-
 export const CLUBS: Record<ClubId, ClubConfig> = {
   real_madrid: {
     id: 'real_madrid',
