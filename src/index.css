@@ -70,6 +70,31 @@
   --ease-surface-exit: cubic-bezier(0.3, 0, 1, 1);
 }
 
+@layer base {
+  html,
+  body,
+  #root {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    min-height: 100dvh;
+    background-color: #080e1d;
+    color: #dde2f8;
+    overflow-x: hidden;
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  html,
+  body {
+    touch-action: manipulation;
+  }
+
+  canvas {
+    display: block;
+  }
+}
+
 @layer utilities {
   .text-display-lg {
     font-size: 48px;

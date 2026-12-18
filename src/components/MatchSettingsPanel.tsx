@@ -1,0 +1,282 @@
+import React from 'react';
+import { CameraDistance, GameSettings, GraphicsQuality } from '../types/game';
+import { soundFx } from '../utils/soundFx';
+
+export type MatchCameraMode = 'TV_BROADCAST' | 'TELE_WIDE' | 'SIDELINE_LOW';
+
+interface MatchSettingsPanelProps {
+  open: boolean;
+  isPaused: boolean;
+  settings: GameSettings;
+  cameraMode: MatchCameraMode;
+  onClose: () => void;
+  onPauseMatch: () => void;
+  onResumeMatch: () => void;
+  onUpdateSettings: (patch: Partial<GameSettings>) => void;
+  onChangeCameraMode: (mode: MatchCameraMode) => void;
+  onToggleSound: () => void;
+  onExitToMenu: () => void;
+}
+
+const GRAPHICS_OPTIONS: { id: GraphicsQuality; label: string }[] = [
+  { id: 'auto', label: 'Auto' },
+  { id: 'ultra', label: 'Ultra' },
+  { id: 'high', label: 'High' },
+  { id: 'medium', label: 'Medium' },
+];
+
+const CAMERA_ANGLES: { id: MatchCameraMode; label: string }[] = [
+  { id: 'TV_BROADCAST', label: 'TV Broadcast' },
+  { id: 'TELE_WIDE', label: 'Tele Wide' },
+  { id: 'SIDELINE_LOW', label: 'Pro Close' },
+];
+
+const CAMERA_DISTANCES: { id: CameraDistance; label: string }[] = [
+  { id: 'close', label: 'Close' },
+  { id: 'standard', label: 'Standard' },
+  { id: 'wide', label: 'Wide' },
+];
+
+export const MatchSettingsPanel: React.FC<MatchSettingsPanelProps> = ({
+  open,
+  isPaused,
+  settings,
+  cameraMode,
+  onClose,
+  onPauseMatch,
+  onResumeMatch,
+  onUpdateSettings,
+  onChangeCameraMode,
+  onToggleSound,
+  onExitToMenu,
+}) => {
+  const volumePct = Math.round((settings.soundEnabled ? settings.masterVolume ?? 0.85 : 0) * 100);
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Match Settings"
+      aria-hidden={!open}
+      onClick={(e) => {
+        if (e.target === e.currentTarget && open) {
+          onClose();
+        }
+      }}
+      className={`fixed inset-0 z-40 flex items-center justify-center p-3 sm:p-4 transition-all duration-200 ease-out ${
+        open
+          ? 'opacity-100 pointer-events-auto bg-black/55 backdrop-blur-sm'
+          : 'opacity-0 pointer-events-none bg-black/0'
+      }`}
+    >
+      <div
+        className={`w-full max-w-md max-h-[92dvh] overflow-y-auto rounded-xl bg-[#0D1322]/95 border border-white/15 shadow-2xl p-4 sm:p-5 flex flex-col gap-3.5 text-dark-on-surface transition-all duration-200 ease-out ${
+          open ? 'opacity-100 scale-100 translate-y-0' : 'opacity-0 scale-95 translate-y-2'
+        }`}
+      >
+        {/* Header */}
+        <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
+          <div className="flex items-center gap-2">
+            <span className="material-symbols-outlined text-electric-blue text-xl" aria-hidden="true">
+              tune
+            </span>
+            <h2 className="font-display text-lg uppercase tracking-wide text-white">
+              Match Settings
+            </h2>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            <span className="font-label text-xs text-metallic-silver">
+              {isPaused ? 'Paused' : 'Live'}
+            </span>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close Settings"
+              className="w-9 h-9 rounded-full bg-white/8 hover:bg-white/16 border border-white/12 text-metallic-silver hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-lg" aria-hidden="true">
+                close
+              </span>
+            </button>
+          </div>
+        </div>
+
+        {/* Volume Controls */}
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center justify-between">
+            <span className="font-label text-xs font-semibold text-metallic-silver">
+              Audio Volume
+            </span>
+            <span className="font-mono text-xs text-white tabular-nums">{volumePct}%</span>
+          </div>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                onToggleSound();
+              }}
+              aria-label={settings.soundEnabled ? 'Mute Sound' : 'Unmute Sound'}
+              className={`w-10 h-10 rounded-lg border flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                settings.soundEnabled
+                  ? 'bg-electric-blue/20 border-electric-blue/60 text-electric-blue'
+                  : 'bg-white/5 border-white/12 text-metallic-silver'
+              }`}
+            >
+              <span className="material-symbols-outlined text-lg" aria-hidden="true">
+                {settings.soundEnabled ? 'volume_up' : 'volume_off'}
+              </span>
+            </button>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              step={5}
+              value={volumePct}
+              aria-label="Master Volume"
+              onChange={(e) => {
+                const nextVol = Number(e.target.value) / 100;
+                soundFx.setVolume(nextVol);
+                if (nextVol > 0 && !settings.soundEnabled) {
+                  soundFx.setEnabled(true);
+                  onUpdateSettings({ soundEnabled: true, masterVolume: nextVol });
+                } else if (nextVol === 0 && settings.soundEnabled) {
+                  soundFx.setEnabled(false);
+                  onUpdateSettings({ soundEnabled: false, masterVolume: 0 });
+                } else {
+                  onUpdateSettings({ masterVolume: nextVol });
+                }
+              }}
+              className="w-full h-2 rounded-lg appearance-none bg-white/12 accent-electric-blue cursor-pointer"
+            />
+          </div>
+        </div>
+
+        {/* Graphics Settings */}
+        <div className="flex flex-col gap-1.5">
+          <span className="font-label text-xs font-semibold text-metallic-silver">
+            Graphics Quality
+          </span>
+          <div className="grid grid-cols-4 gap-1 p-1 rounded-lg bg-white/6 border border-white/10">
+            {GRAPHICS_OPTIONS.map((opt) => {
+              const active = settings.graphicsQuality === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    soundFx.playClick();
+                    onUpdateSettings({ graphicsQuality: opt.id });
+                  }}
+                  className={`py-2 px-2 rounded-md font-label text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    active
+                      ? 'bg-electric-blue text-[#002843] shadow-sm'
+                      : 'text-metallic-silver hover:text-white'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Camera Settings */}
+        <div className="flex flex-col gap-2">
+          <span className="font-label text-xs font-semibold text-metallic-silver">
+            Camera Angle &amp; Distance
+          </span>
+          <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-white/6 border border-white/10">
+            {CAMERA_ANGLES.map((cam) => {
+              const active = cameraMode === cam.id;
+              return (
+                <button
+                  key={cam.id}
+                  type="button"
+                  onClick={() => {
+                    soundFx.playClick();
+                    onChangeCameraMode(cam.id);
+                  }}
+                  className={`py-2 px-2 rounded-md font-label text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    active
+                      ? 'bg-electric-blue text-[#002843] shadow-sm'
+                      : 'text-metallic-silver hover:text-white'
+                  }`}
+                >
+                  {cam.label}
+                </button>
+              );
+            })}
+          </div>
+          <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-white/6 border border-white/10">
+            {CAMERA_DISTANCES.map((dist) => {
+              const active = settings.cameraDistance === dist.id;
+              return (
+                <button
+                  key={dist.id}
+                  type="button"
+                  onClick={() => {
+                    soundFx.playClick();
+                    onUpdateSettings({ cameraDistance: dist.id });
+                  }}
+                  className={`py-1.5 px-2 rounded-md font-label text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    active
+                      ? 'bg-white/20 text-white'
+                      : 'text-metallic-silver hover:text-white'
+                  }`}
+                >
+                  {dist.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Match Actions: Pause, Resume, Return to Main Menu */}
+        <div className="flex flex-col gap-2 pt-1 border-t border-white/10">
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={onPauseMatch}
+              className={`py-2.5 px-3 rounded-lg border font-label text-xs font-bold uppercase tracking-wide flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                isPaused
+                  ? 'bg-amber-500/20 border-amber-400/70 text-amber-300'
+                  : 'bg-white/8 border-white/12 text-white hover:bg-white/14'
+              }`}
+            >
+              <span className="material-symbols-outlined text-base" aria-hidden="true">
+                pause
+              </span>
+              <span>Pause Match</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onResumeMatch}
+              className="py-2.5 px-3 rounded-lg bg-electric-blue text-[#002843] font-label text-xs font-bold uppercase tracking-wide flex items-center justify-center gap-1.5 hover:brightness-110 active:scale-[0.99] transition-all cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-base" aria-hidden="true">
+                play_arrow
+              </span>
+              <span>Resume Match</span>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              soundFx.playClick();
+              onExitToMenu();
+            }}
+            className="w-full py-2.5 px-4 rounded-lg bg-white/6 hover:bg-red-500/15 border border-white/12 hover:border-red-400/60 text-metallic-silver hover:text-red-300 font-label text-xs font-bold uppercase tracking-wide flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <span className="material-symbols-outlined text-base" aria-hidden="true">
+              exit_to_app
+            </span>
+            <span>Return to Main Menu</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

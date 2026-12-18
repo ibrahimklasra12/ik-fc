@@ -21,12 +21,14 @@ import {
   StadiumHandle,
 } from '../three/stadiumBuilder';
 import { GameSettings, MatchSelection, PlayerProfile } from '../types/game';
+import { requestLandscapeOrientation } from '../hooks/useLandscapeOrientation';
 import { soundFx } from '../utils/soundFx';
+import { MatchCameraMode, MatchSettingsPanel } from './MatchSettingsPanel';
 
 interface MatchEngineProps {
   selection: MatchSelection;
   settings: GameSettings;
-  onUpdateSelection: (patch: Partial<MatchSelection>) => void;
+  onUpdateSettings: (patch: Partial<GameSettings>) => void;
   onExitToMenu: () => void;
   onToggleSound: () => void;
 }
@@ -42,7 +44,7 @@ type MatchPhase =
   | 'HALFTIME'
   | 'FULLTIME';
 
-type CameraMode = 'TV_BROADCAST' | 'TELE_WIDE' | 'SIDELINE_LOW';
+type CameraMode = MatchCameraMode;
 
 interface SetPieceState {
   type: 'FREE_KICK' | 'PENALTY';
@@ -258,7 +260,7 @@ function buildTeamEntities(
 export const MatchEngine: React.FC<MatchEngineProps> = ({
   selection,
   settings,
-  onUpdateSelection,
+  onUpdateSettings,
   onExitToMenu,
   onToggleSound,
 }) => {
@@ -267,6 +269,11 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
   useEffect(() => {
     userLineupIdsRef.current = selection.userLineupIds;
   }, [selection.userLineupIds]);
+  const cameraDistanceRef = useRef(settings.cameraDistance);
+  useEffect(() => {
+    cameraDistanceRef.current = settings.cameraDistance;
+  }, [settings.cameraDistance]);
+
   const userClub = CLUBS[selection.userClub];
   const aiClubId = selection.userClub === 'real_madrid' ? 'fc_barcelona' : 'real_madrid';
   const aiClub = CLUBS[aiClubId];
@@ -274,13 +281,12 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
 
   const [phase, setPhase] = useState<MatchPhase>('KICKOFF');
   const [cameraMode, setCameraMode] = useState<CameraMode>('TV_BROADCAST');
-  const [half, setHalf] = useState<1 | 2>(1);
   const [matchMinute, setMatchMinute] = useState<number>(0);
-  const [activePlayerName, setActivePlayerName] = useState<string>('');
-  const [activePlayerNumber, setActivePlayerNumber] = useState<number>(7);
-  const [activeStamina, setActiveStamina] = useState<number>(100);
   const [shotCharge, setShotCharge] = useState<number>(0);
   const [webglLost, setWebglLost] = useState<boolean>(false);
+  const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
+  const [manualPaused, setManualPaused] = useState<boolean>(false);
+  const preSettingsPhaseRef = useRef<MatchPhase>('LIVE');
   const [stats, setStats] = useState<MatchStats>({
     userScore: 0,
     aiScore: 0,
@@ -303,11 +309,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
     title: string;
     subtitle: string;
     tone: 'blue' | 'gold' | 'red';
-  } | null>({
-    title: `${userClub.shortCode} vs ${aiClub.shortCode}`,
-    subtitle: `${stadium.name} • Live TV Broadcast`,
-    tone: 'blue',
-  });
+  } | null>(null);
   const [varUi, setVarUi] = useState<{
     verdict: 'CHECKING' | 'OFFSIDE' | 'GOAL_CONFIRMED';
     scorerName: string;
@@ -320,9 +322,6 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
     minute: number;
   } | null>(null);
   const [isTouchDevice, setIsTouchDevice] = useState<boolean>(false);
-  const [showControlsOverlay, setShowControlsOverlay] = useState<boolean>(
-    settings.touchControlsMode !== 'off'
-  );
 
   const simRef = useRef({
     phase: 'KICKOFF' as MatchPhase,
@@ -392,15 +391,14 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
     usedSubIds: [] as string[],
   });
 
-  const [benchRev, setBenchRev] = useState(0);
-
-  const joystickCenterRef = useRef<{ x: number; y: number } | null>(null);
+  const joystickCenterRef = useRef<{ x: number; y: number; maxR: number } | null>(null);
   const [joyKnob, setJoyKnob] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
       const hasTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
       setIsTouchDevice(hasTouch);
+      void requestLandscapeOrientation(false);
     }
   }, []);
 
@@ -409,7 +407,65 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
   }, [cameraMode]);
 
   const showTouchControls =
-    showControlsOverlay || (settings.touchControlsMode === 'auto' && isTouchDevice);
+    settings.touchControlsMode !== 'off' &&
+    (settings.touchControlsMode === 'always_on' || isTouchDevice);
+
+  const handleOpenSettings = useCallback(() => {
+    soundFx.playClick();
+    const sim = simRef.current;
+    if (sim.phase !== 'PAUSED' && sim.phase !== 'FULLTIME') {
+      preSettingsPhaseRef.current = sim.phase;
+      sim.phase = 'PAUSED';
+      setPhase('PAUSED');
+    }
+    setSettingsOpen(true);
+  }, []);
+
+  const handlePauseMatch = useCallback(() => {
+    soundFx.playClick();
+    simRef.current.phase = 'PAUSED';
+    setPhase('PAUSED');
+    setManualPaused(true);
+  }, []);
+
+  const handleResumeMatch = useCallback(() => {
+    soundFx.playConfirm();
+    const sim = simRef.current;
+    const restorePhase =
+      preSettingsPhaseRef.current === 'PAUSED' || preSettingsPhaseRef.current === 'FULLTIME'
+        ? 'LIVE'
+        : preSettingsPhaseRef.current;
+    sim.phase = restorePhase;
+    setPhase(restorePhase);
+    setManualPaused(false);
+    setSettingsOpen(false);
+  }, []);
+
+  const handleCloseSettings = useCallback(() => {
+    soundFx.playClick();
+    const sim = simRef.current;
+    if (sim.phase === 'PAUSED') {
+      const restorePhase =
+        preSettingsPhaseRef.current === 'PAUSED' || preSettingsPhaseRef.current === 'FULLTIME'
+          ? 'LIVE'
+          : preSettingsPhaseRef.current;
+      sim.phase = restorePhase;
+      setPhase(restorePhase);
+    }
+    setManualPaused(false);
+    setSettingsOpen(false);
+  }, []);
+
+  const settingsToggleRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    settingsToggleRef.current = () => {
+      if (settingsOpen) {
+        handleCloseSettings();
+      } else {
+        handleOpenSettings();
+      }
+    };
+  }, [handleCloseSettings, handleOpenSettings, settingsOpen]);
 
   const resetPositions = useCallback(
     (kickoffTeam: 'user' | 'ai') => {
@@ -448,8 +504,6 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
         userPlayers[userPlayers.length - 1];
       sim.activeUserId = starter.id;
       sim.switchCycleIndex = 0;
-      setActivePlayerName(starter.shortName);
-      setActivePlayerNumber(starter.number);
     },
     [aiClubId, selection.captainId, selection.formation, selection.userClub]
   );
@@ -483,18 +537,15 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
     };
     resetPositions('user');
     setStats({ ...sim.stats });
-    setHalf(1);
     setMatchMinute(0);
     setPhase('KICKOFF');
+    setManualPaused(false);
+    setSettingsOpen(false);
     setVarUi(null);
     setGoalScorerOverlay(null);
-    setBannerText({
-      title: `${userClub.shortCode} vs ${aiClub.shortCode}`,
-      subtitle: `${stadium.name} • Live TV Broadcast`,
-      tone: 'blue',
-    });
+    setBannerText(null);
     soundFx.playWhistle(true);
-  }, [aiClub.shortCode, resetPositions, stadium.name, userClub.shortCode]);
+  }, [resetPositions]);
 
   useEffect(() => {
     initNewMatch();
@@ -533,9 +584,6 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
     sim.shootCharging = false;
     sim.shootChargeVal = 0;
     setShotCharge(0);
-    setActivePlayerName(chosen.shortName);
-    setActivePlayerNumber(chosen.number);
-    setActiveStamina(Math.round(chosen.stamina));
     soundFx.playClick();
   }, []);
 
@@ -750,11 +798,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
         e.preventDefault();
       }
       if (code === 'Escape') {
-        setPhase((prev) => {
-          const next = prev === 'PAUSED' ? 'LIVE' : prev === 'LIVE' ? 'PAUSED' : prev;
-          sim.phase = next;
-          return next;
-        });
+        settingsToggleRef.current();
         return;
       }
       if (code === 'KeyC') {
@@ -1005,15 +1049,29 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
     renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
     renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored);
 
+    let resizeTimeoutId: number | null = null;
     const handleResize = () => {
       if (!container) return;
-      const w = Math.max(container.clientWidth, 320);
-      const h = Math.max(container.clientHeight, 240);
+      const w = Math.max(container.clientWidth || window.innerWidth, 1);
+      const h = Math.max(container.clientHeight || window.innerHeight, 1);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       resize(w, h);
     };
+    const handleOrientationResize = () => {
+      handleResize();
+      if (resizeTimeoutId !== null) window.clearTimeout(resizeTimeoutId);
+      resizeTimeoutId = window.setTimeout(handleResize, 120);
+    };
+    handleResize();
+
+    const resizeObserver =
+      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => handleResize()) : null;
+    resizeObserver?.observe(container);
     window.addEventListener('resize', handleResize);
+    window.addEventListener('orientationchange', handleOrientationResize);
+    window.visualViewport?.addEventListener('resize', handleResize);
+    window.screen?.orientation?.addEventListener?.('change', handleOrientationResize);
 
     const triggerGoal = (scoringTeam: 'user' | 'ai') => {
       const sim = simRef.current;
@@ -1122,7 +1180,6 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
           if (sim.phase === 'HALFTIME') {
             sim.half = 2;
             sim.elapsedHalfSec = 0;
-            setHalf(2);
             resetPositions('ai');
           }
           sim.phase = 'LIVE';
@@ -1250,8 +1307,6 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
       if (sim.frameCounter % 10 === 0) {
         setMatchMinute(computedMinute);
         setStats({ ...sim.stats });
-        const act = sim.players.find((p) => p.id === sim.activeUserId);
-        if (act) setActiveStamina(Math.round(act.stamina));
       }
 
       if (sim.elapsedHalfSec >= settings.halfDurationSeconds) {
@@ -1577,8 +1632,6 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
 
                 if (owner.team === 'user') {
                   sim.activeUserId = preferredTaker.id;
-                  setActivePlayerName(preferredTaker.shortName);
-                  setActivePlayerNumber(preferredTaker.number);
                 }
 
                 const goalX = attackerIsUser ? PITCH_HALF_X : -PITCH_HALF_X;
@@ -1633,11 +1686,8 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
                 setPhase('SET_PIECE');
                 soundFx.playWhistle(true);
                 setBannerText({
-                  title: spType === 'PENALTY' ? 'PENALTY KICK AWARDED!' : 'DIRECT FREE KICK',
-                  subtitle:
-                    owner.team === 'user'
-                      ? `${preferredTaker.shortName} over the ball • Aim & Hold SHOOT`
-                      : `${preferredTaker.shortName} prepares strike`,
+                  title: spType === 'PENALTY' ? 'PENALTY' : 'FREE KICK',
+                  subtitle: preferredTaker.shortName,
                   tone: 'red',
                 });
                 break;
@@ -1836,14 +1886,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
         newRig.root.rotation.y = target.yaw;
         scene.add(newRig.root);
         playerRigMap.set(target.id, newRig);
-
-        if (sim.activeUserId === target.id) {
-          setActivePlayerName(target.shortName);
-          setActivePlayerNumber(target.number);
-          setActiveStamina(100);
-        }
       }
-      setBenchRev((r) => r + 1);
     };
 
     const syncVisualsAndCamera = (dt: number, elapsed: number) => {
@@ -2051,9 +2094,9 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
         const leadZ = clamp(sim.ball.vz * 0.14, -2.0, 2.0);
         const ronaldoOnBall = activeP?.profileId === 'ronaldo' && sim.ball.ownerId === activeP.id;
         const zoomMult =
-          settings.cameraDistance === 'close'
+          cameraDistanceRef.current === 'close'
             ? 0.84
-            : settings.cameraDistance === 'wide'
+            : cameraDistanceRef.current === 'wide'
             ? 1.18
             : 1.0;
 
@@ -2089,6 +2132,13 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
           );
           targetFov = ronaldoOnBall ? 31.8 : 34.2;
         }
+      }
+
+      // Keep pitch & players properly framed on both ultra-wide (20:9+) and narrower mobile landscape screens
+      if (camera.aspect < 1.58) {
+        targetFov += Math.min(5.5, (1.58 - camera.aspect) * 14);
+      } else if (camera.aspect > 1.98) {
+        targetFov += Math.min(3.5, (camera.aspect - 1.98) * 6.5);
       }
 
       if (Math.abs(camera.fov - targetFov) > 0.05) {
@@ -2139,7 +2189,12 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
       disposed = true;
       cancelAnimationFrame(frameId);
       timers.forEach((t) => clearTimeout(t));
+      if (resizeTimeoutId !== null) window.clearTimeout(resizeTimeoutId);
+      resizeObserver?.disconnect();
       window.removeEventListener('resize', handleResize);
+      window.removeEventListener('orientationchange', handleOrientationResize);
+      window.visualViewport?.removeEventListener('resize', handleResize);
+      window.screen?.orientation?.removeEventListener?.('change', handleOrientationResize);
       renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored);
 
@@ -2176,7 +2231,6 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
     selection.captainId,
     selection.homeKit,
     selection.userClub,
-    settings.cameraDistance,
     settings.difficulty,
     settings.graphicsQuality,
     settings.halfDurationSeconds,
@@ -2190,7 +2244,11 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
   const handleJoystickStart = (e: React.PointerEvent<HTMLDivElement>) => {
     e.currentTarget.setPointerCapture(e.pointerId);
     const rect = e.currentTarget.getBoundingClientRect();
-    joystickCenterRef.current = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    joystickCenterRef.current = {
+      x: rect.left + rect.width / 2,
+      y: rect.top + rect.height / 2,
+      maxR: Math.max(30, rect.width * 0.36),
+    };
     simRef.current.joystick.active = true;
     updateJoystickFromPoint(e.clientX, e.clientY);
   };
@@ -2198,7 +2256,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
   const updateJoystickFromPoint = (clientX: number, clientY: number) => {
     const c = joystickCenterRef.current;
     if (!c) return;
-    const maxR = 46;
+    const maxR = c.maxR;
     const rawX = clientX - c.x;
     const rawY = clientY - c.y;
     const d = Math.hypot(rawX, rawY);
@@ -2228,7 +2286,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
   const aiPossPct = 100 - userPossPct;
 
   return (
-    <div className="relative h-screen w-full overflow-hidden bg-[#050A15] flex flex-col select-none">
+    <div className="relative h-[100dvh] w-screen max-w-full overflow-hidden bg-[#050A15] flex flex-col select-none">
       {/* FULLSCREEN 3D WEBGL VIEWPORT */}
       <div ref={mountRef} className="absolute inset-0 z-0 w-full h-full" />
 
@@ -2241,175 +2299,76 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
         </div>
       )}
 
-      {/* TOP LIVE TV BROADCAST SCOREBUG HUD */}
-      <header className="relative z-20 w-full px-4 sm:px-6 py-2 bg-[#080E1D]/90 border-b border-dark-outline-variant/80 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="flex items-center rounded-sm overflow-hidden border border-dark-outline-variant bg-[#151B2B]">
-            <div className="px-3 py-1.5 flex items-center gap-2 border-r border-dark-outline-variant">
-              <span
-                className="w-2.5 h-2.5 rounded-full"
-                style={{ backgroundColor: userClub.colors.homePrimary }}
-              />
-              <span className="font-display text-sm uppercase tracking-wider text-dark-on-surface">
-                {userClub.shortCode}
-              </span>
-            </div>
-            <div className="px-3 py-1.5 bg-[#242A3A] font-mono text-title-md text-electric-blue tabular-nums">
-              {stats.userScore} – {stats.aiScore}
-            </div>
-            <div className="px-3 py-1.5 flex items-center gap-2 border-l border-dark-outline-variant">
-              <span className="font-display text-sm uppercase tracking-wider text-dark-on-surface">
-                {aiClub.shortCode}
-              </span>
-              <span
-                className="w-2.5 h-2.5 rounded-full"
-                style={{ backgroundColor: aiClub.colors.homePrimary }}
-              />
-            </div>
-          </div>
-
-          <div className="px-3 py-1.5 rounded-sm bg-[#151B2B] border border-dark-outline-variant flex items-center gap-2">
-            <span className="font-mono text-sm text-pitch-green tabular-nums">
-              {String(matchMinute).padStart(2, '0')}:00
-            </span>
-            <span className="font-label text-[11px] text-metallic-silver uppercase">
-              {half === 1 ? '1ST' : '2ND'}
-            </span>
-          </div>
-        </div>
-
-        {/* Center Active Controlled Player & Manual Switch Indicator */}
-        <div className="hidden lg:flex items-center gap-3 px-3 py-1.5 rounded-sm bg-[#151B2B] border border-dark-outline-variant/80">
-          <span className="font-label text-xs text-electric-blue uppercase">
-            #{activePlayerNumber} {activePlayerName}
-          </span>
-          <div className="w-16 h-1.5 rounded-sm bg-[#080E1D] overflow-hidden">
-            <div
-              className="h-full bg-pitch-green transition-all duration-150"
-              style={{ width: `${activeStamina}%` }}
-            />
-          </div>
-          <span className="text-dark-outline-variant">•</span>
-          <span className="font-label text-xs text-metallic-silver uppercase">
-            Manual Switch
+      {/* MINIMAL FLOATING EA SPORTS FC BROADCAST SCOREBOARD (TOP-LEFT) */}
+      <div className="pointer-events-none fixed top-[max(10px,env(safe-area-inset-top))] left-[max(12px,env(safe-area-inset-left))] z-30 flex items-center rounded-md overflow-hidden bg-[#080E1D]/78 backdrop-blur-md border border-white/12 shadow-lg">
+        <div className="flex items-center gap-1.5 pl-2 pr-2.5 py-1.5">
+          <span
+            className="w-1 h-4 rounded-full shrink-0"
+            style={{ backgroundColor: userClub.colors.homePrimary }}
+          />
+          <span className="font-display text-xs sm:text-sm font-bold tracking-wider uppercase text-white">
+            {userClub.shortCode}
           </span>
         </div>
 
-        {/* Right Controls: TV Camera Angle, Touch Controls Toggle, Audio, Pause, Menu */}
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              soundFx.playClick();
-              setCameraMode((prev) =>
-                prev === 'TV_BROADCAST'
-                  ? 'TELE_WIDE'
-                  : prev === 'TELE_WIDE'
-                  ? 'SIDELINE_LOW'
-                  : 'TV_BROADCAST'
-              );
-            }}
-            title="Switch TV Broadcast Camera Angle (C)"
-            className="px-2.5 h-9 rounded bg-[#191F2F] border border-dark-outline-variant text-metallic-silver hover:text-electric-blue hover:border-electric-blue font-label text-xs uppercase flex items-center gap-1.5 cursor-pointer"
-          >
-            <span className="material-symbols-outlined text-title-md" aria-hidden="true">videocam</span>
-            <span className="hidden sm:inline">
-              {cameraMode === 'TV_BROADCAST'
-                ? 'TV Broadcast'
-                : cameraMode === 'TELE_WIDE'
-                ? 'Tele Wide'
-                : 'Pro Close'}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              soundFx.playClick();
-              setShowControlsOverlay((v) => !v);
-            }}
-            title="Toggle On-Screen Thumb Controls"
-            className={`w-9 h-9 rounded border flex items-center justify-center cursor-pointer ${
-              showTouchControls
-                ? 'bg-electric-blue border-electric-blue text-dark-on-primary-container'
-                : 'bg-[#191F2F] border-dark-outline-variant text-metallic-silver hover:text-electric-blue'
-            }`}
-          >
-            <span className="material-symbols-outlined text-title-md" aria-hidden="true">sports_esports</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onToggleSound}
-            aria-label={settings.soundEnabled ? 'Mute Audio' : 'Unmute Audio'}
-            className="w-9 h-9 rounded bg-[#191F2F] border border-dark-outline-variant text-metallic-silver hover:text-electric-blue hover:border-electric-blue flex items-center justify-center cursor-pointer"
-          >
-            <span className="material-symbols-outlined text-title-md" aria-hidden="true">
-              {settings.soundEnabled ? 'volume_up' : 'volume_off'}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              const sim = simRef.current;
-              const next = sim.phase === 'PAUSED' ? 'LIVE' : 'PAUSED';
-              sim.phase = next;
-              setPhase(next);
-            }}
-            className="px-3 h-9 rounded bg-[#191F2F] border border-dark-outline-variant text-dark-on-surface font-label text-xs uppercase hover:border-electric-blue flex items-center gap-1 cursor-pointer"
-          >
-            <span className="material-symbols-outlined text-title-md" aria-hidden="true">
-              {phase === 'PAUSED' ? 'play_arrow' : 'pause'}
-            </span>
-            <span className="hidden sm:inline">{phase === 'PAUSED' ? 'Resume' : 'Pause'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              soundFx.playClick();
-              onExitToMenu();
-            }}
-            className="px-2.5 h-9 rounded bg-[#191F2F] border border-dark-outline-variant text-metallic-silver font-label text-xs uppercase hover:border-card-red hover:text-card-red flex items-center gap-1 cursor-pointer"
-          >
-            <span className="material-symbols-outlined text-title-md" aria-hidden="true">exit_to_app</span>
-            <span className="hidden md:inline">Menu</span>
-          </button>
+        <div className="px-2.5 py-1.5 bg-white/10 font-mono text-xs sm:text-sm font-bold text-white tabular-nums tracking-tight">
+          {stats.userScore} – {stats.aiScore}
         </div>
-      </header>
+
+        <div className="flex items-center gap-1.5 pl-2.5 pr-2 py-1.5">
+          <span className="font-display text-xs sm:text-sm font-bold tracking-wider uppercase text-white">
+            {aiClub.shortCode}
+          </span>
+          <span
+            className="w-1 h-4 rounded-full shrink-0"
+            style={{ backgroundColor: aiClub.colors.homePrimary }}
+          />
+        </div>
+
+        <div className="px-2.5 py-1.5 border-l border-white/12 font-mono text-xs sm:text-sm font-semibold text-emerald-400 tabular-nums">
+          {String(matchMinute).padStart(2, '0')}:00
+        </div>
+      </div>
+
+      {/* SINGLE SEMI-TRANSPARENT SETTINGS ICON (TOP-RIGHT) */}
+      <button
+        type="button"
+        onClick={handleOpenSettings}
+        aria-label="Match Settings"
+        className={`fixed top-[max(10px,env(safe-area-inset-top))] right-[max(12px,env(safe-area-inset-right))] z-30 w-11 h-11 rounded-full bg-[#080E1D]/45 hover:bg-[#080E1D]/80 backdrop-blur-md border border-white/15 text-white/80 hover:text-white transition-all duration-200 flex items-center justify-center shadow-md active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-electric-blue ${
+          settingsOpen ? 'opacity-0 scale-90 pointer-events-none' : 'opacity-100 scale-100 pointer-events-auto'
+        }`}
+      >
+        <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
+          settings
+        </span>
+      </button>
 
       {/* OVERLAY STAGE */}
       <div className="relative flex-1 w-full pointer-events-none">
-        {/* Shot Power Gauge */}
+        {/* Minimal Shot Power Bar */}
         {shotCharge > 0 && (phase === 'LIVE' || phase === 'SET_PIECE') && (
-          <div className="absolute top-4 left-1/2 -translate-x-1/2 z-30 bg-[#080E1D]/92 border border-electric-blue rounded px-4 py-1.5 flex items-center gap-3">
-            <span className="font-label text-xs uppercase text-electric-blue">Shot Power</span>
-            <div className="w-32 h-2.5 bg-[#151B2B] rounded-sm overflow-hidden">
-              <div
-                className={`h-full ${shotCharge > 0.78 ? 'bg-card-red' : 'bg-electric-blue'}`}
-                style={{ width: `${shotCharge * 100}%` }}
-              />
-            </div>
-            <span className="font-mono text-xs text-dark-on-surface tabular-nums">
-              {Math.round(shotCharge * 100)}%
-            </span>
+          <div className="absolute top-14 left-1/2 -translate-x-1/2 z-30 w-32 h-2 rounded-full bg-[#080E1D]/80 border border-white/15 overflow-hidden shadow-md">
+            <div
+              className={`h-full transition-colors ${shotCharge > 0.78 ? 'bg-card-red' : 'bg-electric-blue'}`}
+              style={{ width: `${shotCharge * 100}%` }}
+            />
           </div>
         )}
 
         {/* VAR BROADCAST OVERLAY */}
         {phase === 'VAR_REVIEW' && varUi && (
-          <div className="absolute top-6 left-1/2 -translate-x-1/2 z-30 w-[90%] max-w-md rounded-md bg-[#080E1D]/95 border-2 border-dark-tertiary px-6 py-4 flex flex-col items-center gap-2 shadow-2xl">
-            <div className="flex items-center gap-2 text-dark-tertiary">
-              <span className="material-symbols-outlined text-2xl" aria-hidden="true">gavel</span>
-              <span className="font-display text-lg uppercase tracking-wider">VAR 3D OFFSIDE CHECK</span>
+          <div className="absolute top-14 left-1/2 -translate-x-1/2 z-30 w-[86%] max-w-sm rounded-lg bg-[#080E1D]/92 backdrop-blur-md border border-amber-400/70 px-5 py-3 flex flex-col items-center gap-1 shadow-2xl">
+            <div className="flex items-center gap-2 text-amber-300">
+              <span className="material-symbols-outlined text-xl" aria-hidden="true">gavel</span>
+              <span className="font-display text-base uppercase tracking-wider">VAR Review</span>
             </div>
-            <div className="font-label text-sm uppercase tracking-widest text-dark-on-surface">
+            <div className="font-label text-xs uppercase tracking-wider text-white">
               {varUi.verdict === 'CHECKING'
-                ? `Reviewing 3D Line • ${varUi.scorerName}`
+                ? varUi.scorerName
                 : varUi.verdict === 'OFFSIDE'
-                ? 'DECISION: NO GOAL — OFFSIDE'
-                : 'DECISION: GOAL STANDS'}
+                ? 'No Goal — Offside'
+                : 'Goal Stands'}
             </div>
           </div>
         )}
@@ -2417,174 +2376,68 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
         {/* SLOW-MO 3D GOAL REPLAY & CELEBRATION OVERLAY */}
         {(phase === 'GOAL_REPLAY' || phase === 'GOAL_CELEBRATION') && goalScorerOverlay && (
           <>
-            <div className="pointer-events-auto absolute top-5 left-5 z-30 flex items-center gap-3">
-              <div className="px-3 py-1.5 rounded-sm bg-electric-blue text-dark-on-primary-container font-label text-xs uppercase tracking-widest flex items-center gap-1.5">
-                <span className="material-symbols-outlined text-sm" aria-hidden="true">videocam</span>
-                <span>{phase === 'GOAL_REPLAY' ? 'TV SLOW-MO REPLAY • 0.35x' : 'GOAL CELEBRATION'}</span>
-              </div>
-              {phase === 'GOAL_REPLAY' && (
+            {phase === 'GOAL_REPLAY' && (
+              <div className="pointer-events-auto fixed top-14 left-[max(12px,env(safe-area-inset-left))] z-30 flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => {
                     simRef.current.replayTimer = 0;
                   }}
-                  className="px-3 py-1.5 rounded-sm bg-[#080E1D]/95 border border-dark-outline-variant text-dark-on-surface font-label text-xs uppercase hover:border-electric-blue cursor-pointer"
+                  className="px-3 py-1.5 rounded-md bg-[#080E1D]/85 backdrop-blur-md border border-white/15 text-white font-label text-xs uppercase hover:border-electric-blue cursor-pointer"
                 >
                   Skip Replay
                 </button>
-              )}
-            </div>
+              </div>
+            )}
 
-            <div className="absolute bottom-8 left-1/2 -translate-x-1/2 z-30 w-[92%] max-w-xl rounded-md bg-[#080E1D]/95 border border-electric-blue px-6 py-4 flex items-center justify-between gap-4">
+            <div className="absolute bottom-3 sm:bottom-6 left-1/2 -translate-x-1/2 z-30 w-[90%] max-w-md rounded-lg bg-[#080E1D]/90 backdrop-blur-md border border-electric-blue/60 px-4 sm:px-5 py-2.5 sm:py-3.5 flex items-center justify-between gap-4 shadow-2xl">
               <div>
-                <div className="font-label text-xs text-electric-blue uppercase tracking-widest">
-                  {goalScorerOverlay.clubName} • {goalScorerOverlay.minute}&apos;
+                <div className="font-label text-xs text-electric-blue uppercase tracking-wider">
+                  {goalScorerOverlay.clubName} · {goalScorerOverlay.minute}&apos;
                 </div>
-                <div className="font-display text-2xl sm:text-3xl italic uppercase text-dark-on-surface">
+                <div className="font-display text-xl sm:text-2xl italic uppercase text-white">
                   #{goalScorerOverlay.number} {goalScorerOverlay.scorerName}
                 </div>
-                <div className="font-label text-xs text-metallic-silver uppercase tracking-wider">
-                  Signature: {goalScorerOverlay.celebration}
-                </div>
               </div>
-              <span className="font-display text-3xl italic text-electric-blue">GOAL!</span>
+              <span className="font-display text-2xl sm:text-3xl italic text-electric-blue">GOAL!</span>
             </div>
           </>
         )}
 
-        {/* TRANSIENT BANNER */}
+        {/* TRANSIENT REFEREE EVENT BANNER (HALFTIME / SET PIECE / OFFSIDE ONLY) */}
         {bannerText && phase !== 'GOAL_REPLAY' && phase !== 'GOAL_CELEBRATION' && phase !== 'VAR_REVIEW' && (
-          <div className="absolute top-6 left-1/2 -translate-x-1/2 z-20 rounded-md bg-[#080E1D]/92 border border-electric-blue px-6 py-3 text-center">
-            <div className="font-display text-xl uppercase italic text-dark-on-surface">
+          <div className="absolute top-14 left-1/2 -translate-x-1/2 z-20 rounded-md bg-[#080E1D]/85 backdrop-blur-md border border-white/15 px-5 py-2 text-center shadow-lg">
+            <div className="font-display text-base sm:text-lg uppercase italic text-white">
               {bannerText.title}
             </div>
-            <div className="font-label text-xs uppercase tracking-widest text-electric-blue">
+            <div className="font-label text-xs uppercase tracking-wider text-electric-blue">
               {bannerText.subtitle}
             </div>
           </div>
         )}
 
-        {/* PAUSE & IN-MATCH SUBSTITUTION MODAL */}
-        {phase === 'PAUSED' && (() => {
-          const sim = simRef.current;
-          const activeUserOutfield = sim.players.filter((p) => p.team === 'user' && p.role !== 'GK');
-          const activeIds = new Set(sim.players.filter((p) => p.team === 'user').map((p) => p.profileId));
-          const usedSet = new Set(sim.usedSubIds);
-          const availableBench = PLAYERS.filter(
-            (pl) => pl.clubId === selection.userClub && pl.role !== 'GK' && !activeIds.has(pl.id) && !usedSet.has(pl.id)
-          );
-          const lowestStaminaStarter = [...activeUserOutfield].sort((a, b) => a.stamina - b.stamina)[0];
-          void benchRev;
-
-          return (
-            <div className="pointer-events-auto absolute inset-0 z-40 bg-[#080E1D]/88 flex items-center justify-center p-4 overflow-y-auto">
-              <div className="w-full max-w-lg rounded-lg bg-[#191F2F] border border-electric-blue p-6 flex flex-col gap-4">
-                <div className="flex items-center justify-between">
-                  <h2 className="font-display text-2xl uppercase italic text-dark-on-surface">Match Paused</h2>
-                  <span className="font-mono text-sm text-electric-blue tabular-nums">{matchMinute}&apos;</span>
-                </div>
-                <p className="font-body text-xs text-dark-on-surface-variant">
-                  Move: WASD / Joystick · Pass: Space · Shoot / Tackle: K / Enter · Sprint: Shift · Skill: E · Manual Switch: Q · Camera: C
-                </p>
-
-                {/* In-Match Tactical Substitutions */}
-                <div className="rounded-md bg-[#151B2B] border border-dark-outline-variant p-3 flex flex-col gap-2">
-                  <div className="flex items-center justify-between">
-                    <span className="font-label text-xs text-electric-blue uppercase tracking-wider">
-                      Quick Substitution ({availableBench.length} Ready)
-                    </span>
-                    {lowestStaminaStarter && (
-                      <span className="font-mono text-[11px] text-metallic-silver">
-                        Lowest Stamina: #{lowestStaminaStarter.number} {lowestStaminaStarter.shortName} ({Math.round(lowestStaminaStarter.stamina)}%)
-                      </span>
-                    )}
-                  </div>
-                  {availableBench.length > 0 && lowestStaminaStarter ? (
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                      {availableBench.map((sub) => (
-                        <button
-                          key={sub.id}
-                          type="button"
-                          onClick={() => {
-                            soundFx.playConfirm();
-                            sim.subQueue.push({ pitchId: lowestStaminaStarter.id, benchProfileId: sub.id });
-                            const nextLineup = sim.players
-                              .filter((p) => p.team === 'user')
-                              .map((p) => (p.id === lowestStaminaStarter.id ? sub.id : p.profileId));
-                            onUpdateSelection({ userLineupIds: nextLineup });
-                            setBenchRev((r) => r + 1);
-                          }}
-                          className="rounded border border-dark-outline-variant bg-[#080E1D] px-2.5 py-2 text-left hover:border-electric-blue cursor-pointer transition-colors"
-                        >
-                          <div className="font-title text-xs text-dark-on-surface truncate">
-                            IN: #{sub.number} {sub.shortName}
-                          </div>
-                          <div className="font-label text-[10px] text-pitch-green uppercase">
-                            {sub.role} ({sub.ovr}) for {lowestStaminaStarter.shortName}
-                          </div>
-                        </button>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="font-body text-xs text-metallic-silver">All substitutes deployed.</p>
-                  )}
-                </div>
-
-                <div className="flex flex-col gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      simRef.current.phase = 'LIVE';
-                      setPhase('LIVE');
-                    }}
-                    className="w-full py-3 rounded bg-electric-blue text-dark-on-primary-container font-headline text-sm uppercase cursor-pointer hover:brightness-110"
-                  >
-                    Resume Match
-                  </button>
-                  <button
-                    type="button"
-                    onClick={initNewMatch}
-                    className="w-full py-3 rounded bg-[#242A3A] border border-dark-outline-variant text-dark-on-surface font-label text-sm uppercase hover:border-electric-blue cursor-pointer"
-                  >
-                    Restart Match
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onExitToMenu}
-                    className="w-full py-3 rounded bg-[#151B2B] border border-dark-outline-variant text-metallic-silver font-label text-sm uppercase hover:border-card-red hover:text-card-red cursor-pointer"
-                  >
-                    Return to Main Menu
-                  </button>
-                </div>
-              </div>
-            </div>
-          );
-        })()}
-
         {/* FULL TIME MATCH REPORT MODAL */}
         {phase === 'FULLTIME' && (
-          <div className="pointer-events-auto absolute inset-0 z-40 bg-[#080E1D]/90 flex items-center justify-center p-4">
-            <div className="w-full max-w-xl rounded-lg bg-[#191F2F] border border-electric-blue p-6 flex flex-col gap-5">
+          <div className="pointer-events-auto absolute inset-0 z-40 bg-[#080E1D]/90 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+            <div className="w-full max-w-xl rounded-xl bg-[#191F2F] border border-white/15 p-4 sm:p-6 flex flex-col gap-3 sm:gap-5 my-auto shadow-2xl">
               <div className="text-center flex flex-col gap-1">
                 <span className="font-label text-xs text-electric-blue uppercase tracking-widest">
-                  Full Time • {stadium.name}
+                  Full Time · {stadium.name}
                 </span>
                 <div className="flex items-center justify-center gap-6 py-2">
                   <div className="text-right">
-                    <div className="font-display text-xl uppercase text-dark-on-surface">{userClub.name}</div>
-                    <div className="font-label text-xs text-metallic-silver">YOU</div>
+                    <div className="font-display text-xl uppercase text-white">{userClub.name}</div>
                   </div>
-                  <div className="px-5 py-2 rounded bg-[#080E1D] border border-dark-outline-variant font-mono text-3xl text-electric-blue tabular-nums">
+                  <div className="px-5 py-2 rounded-lg bg-[#080E1D] border border-white/12 font-mono text-3xl text-electric-blue tabular-nums">
                     {stats.userScore} – {stats.aiScore}
                   </div>
                   <div className="text-left">
-                    <div className="font-display text-xl uppercase text-dark-on-surface">{aiClub.name}</div>
-                    <div className="font-label text-xs text-metallic-silver">CPU</div>
+                    <div className="font-display text-xl uppercase text-white">{aiClub.name}</div>
                   </div>
                 </div>
               </div>
 
-              <div className="rounded-md bg-[#151B2B] border border-dark-outline-variant p-4 flex flex-col gap-2.5 text-sm">
+              <div className="rounded-lg bg-[#151B2B] border border-white/10 p-4 flex flex-col gap-2.5 text-sm">
                 {[
                   { label: 'Possession', left: `${userPossPct}%`, right: `${aiPossPct}%` },
                   {
@@ -2597,9 +2450,9 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
                   { label: 'VAR Checks / Offsides', left: stats.varChecks, right: stats.offsides },
                 ].map((row) => (
                   <div key={row.label} className="grid grid-cols-3 items-center text-center">
-                    <span className="font-mono text-dark-on-surface tabular-nums text-left">{row.left}</span>
+                    <span className="font-mono text-white tabular-nums text-left">{row.left}</span>
                     <span className="font-label text-xs text-dark-on-surface-variant uppercase">{row.label}</span>
-                    <span className="font-mono text-dark-on-surface tabular-nums text-right">{row.right}</span>
+                    <span className="font-mono text-white tabular-nums text-right">{row.right}</span>
                   </div>
                 ))}
               </div>
@@ -2608,14 +2461,14 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
                 <button
                   type="button"
                   onClick={onExitToMenu}
-                  className="px-5 py-3 rounded bg-[#242A3A] border border-dark-outline-variant text-dark-on-surface font-label text-sm uppercase hover:border-electric-blue cursor-pointer"
+                  className="px-5 py-3 rounded-lg bg-[#242A3A] border border-white/12 text-white font-label text-sm uppercase hover:border-electric-blue cursor-pointer"
                 >
                   Main Menu
                 </button>
                 <button
                   type="button"
                   onClick={initNewMatch}
-                  className="flex-1 py-3 rounded bg-electric-blue text-dark-on-primary-container font-headline text-sm uppercase hover:brightness-110 cursor-pointer"
+                  className="flex-1 py-3 rounded-lg bg-electric-blue text-dark-on-primary-container font-headline text-sm uppercase hover:brightness-110 cursor-pointer"
                 >
                   Play Again
                 </button>
@@ -2625,16 +2478,16 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
         )}
 
         {/* LANDSCAPE TWO-THUMB MOBILE CONTROLS OVERLAY */}
-        {showTouchControls && (phase === 'LIVE' || phase === 'KICKOFF' || (phase === 'SET_PIECE' && simRef.current.setPiece?.team === 'user')) && (() => {
+        {showTouchControls && !settingsOpen && (phase === 'LIVE' || phase === 'KICKOFF' || (phase === 'SET_PIECE' && simRef.current.setPiece?.team === 'user')) && (() => {
           const padScaleClass =
             settings.controlsScale === 'compact'
               ? 'scale-90'
               : settings.controlsScale === 'large'
-              ? 'scale-110'
+              ? 'scale-105 sm:scale-110'
               : 'scale-100';
           return (
-          <div className="pointer-events-none absolute inset-0 z-20 flex items-end justify-between p-4 sm:p-6 touch-none select-none">
-            {/* LEFT: Large Responsive Virtual Joystick */}
+          <div className="pointer-events-none absolute inset-0 z-20 flex items-end justify-between pl-[max(12px,env(safe-area-inset-left))] pr-[max(12px,env(safe-area-inset-right))] pb-[max(10px,env(safe-area-inset-bottom))] pt-2 touch-none select-none">
+            {/* LEFT: Responsive Virtual Joystick */}
             <div
               onPointerDown={(e) => {
                 e.preventDefault();
@@ -2644,19 +2497,19 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
               onPointerUp={handleJoystickEnd}
               onPointerCancel={handleJoystickEnd}
               aria-label="Virtual Movement Joystick"
-              className={`pointer-events-auto relative w-32 h-32 rounded-full bg-[#080E1D]/65 border-2 border-metallic-silver/55 flex items-center justify-center touch-none shadow-lg origin-bottom-left ${padScaleClass}`}
+              className={`pointer-events-auto relative w-24 h-24 sm:w-28 sm:h-28 md:w-32 md:h-32 rounded-full bg-[#080E1D]/65 border-2 border-metallic-silver/55 flex items-center justify-center touch-none shadow-lg origin-bottom-left ${padScaleClass}`}
             >
-              <div className="absolute inset-3 rounded-full border border-white/10 pointer-events-none" />
+              <div className="absolute inset-2.5 sm:inset-3 rounded-full border border-white/10 pointer-events-none" />
               <div
                 style={{ transform: `translate(${joyKnob.x}px, ${joyKnob.y}px)` }}
-                className="w-14 h-14 rounded-full bg-electric-blue/90 border-2 border-white shadow-lg pointer-events-none"
+                className="w-11 h-11 sm:w-12 sm:h-12 md:w-14 md:h-14 rounded-full bg-electric-blue/90 border-2 border-white shadow-lg pointer-events-none"
               />
             </div>
 
-            {/* RIGHT: Comfortable 6-Button Football Control Cluster */}
-            <div className={`pointer-events-auto flex flex-col items-end gap-2.5 touch-none origin-bottom-right ${padScaleClass}`}>
+            {/* RIGHT: 6-Button Football Control Cluster */}
+            <div className={`pointer-events-auto flex flex-col items-end gap-1.5 sm:gap-2 md:gap-2.5 touch-none origin-bottom-right ${padScaleClass}`}>
               {/* Top Row: SKILL, SPRINT, dedicated PLAYER SWITCH */}
-              <div className="flex items-center gap-2.5">
+              <div className="flex items-center gap-1.5 sm:gap-2 md:gap-2.5">
                 <button
                   type="button"
                   onPointerDown={(e) => {
@@ -2664,7 +2517,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
                     const p = simRef.current.players.find((pl) => pl.id === simRef.current.activeUserId);
                     if (p && simRef.current.phase === 'LIVE') executeSkillMove(p);
                   }}
-                  className="w-16 h-16 rounded-full bg-[#191F2F]/85 border-2 border-metallic-silver/60 text-dark-on-surface font-label text-xs font-bold uppercase active:scale-95 cursor-pointer flex items-center justify-center touch-none"
+                  className="w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 rounded-full bg-[#191F2F]/85 border-2 border-metallic-silver/60 text-dark-on-surface font-label text-[10px] sm:text-xs font-bold uppercase active:scale-95 cursor-pointer flex items-center justify-center touch-none"
                 >
                   Skill
                 </button>
@@ -2683,7 +2536,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
                   onPointerLeave={() => {
                     simRef.current.touchSprint = false;
                   }}
-                  className="w-16 h-16 rounded-full bg-[#191F2F]/85 border-2 border-metallic-silver/60 text-dark-on-surface font-label text-xs font-bold uppercase active:scale-95 cursor-pointer flex items-center justify-center touch-none"
+                  className="w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 rounded-full bg-[#191F2F]/85 border-2 border-metallic-silver/60 text-dark-on-surface font-label text-[10px] sm:text-xs font-bold uppercase active:scale-95 cursor-pointer flex items-center justify-center touch-none"
                 >
                   Sprint
                 </button>
@@ -2693,7 +2546,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
                     e.preventDefault();
                     handleManualPlayerSwitch();
                   }}
-                  className="px-4 h-16 min-w-[104px] rounded-full bg-[#080E1D]/90 border-2 border-electric-blue text-electric-blue font-label text-xs font-bold uppercase active:scale-95 cursor-pointer flex flex-col items-center justify-center leading-tight shadow-lg touch-none"
+                  className="px-2.5 sm:px-3.5 md:px-4 h-12 sm:h-14 md:h-16 min-w-[78px] sm:min-w-[92px] md:min-w-[104px] rounded-full bg-[#080E1D]/90 border-2 border-electric-blue text-electric-blue font-label text-[10px] sm:text-xs font-bold uppercase active:scale-95 cursor-pointer flex flex-col items-center justify-center leading-tight shadow-lg touch-none"
                 >
                   <span>Player</span>
                   <span>Switch</span>
@@ -2701,7 +2554,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
               </div>
 
               {/* Bottom Row: TACKLE, PASS, SHOOT */}
-              <div className="flex items-center gap-2.5">
+              <div className="flex items-center gap-1.5 sm:gap-2 md:gap-2.5">
                 <button
                   type="button"
                   onPointerDown={(e) => {
@@ -2709,7 +2562,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
                     const p = simRef.current.players.find((pl) => pl.id === simRef.current.activeUserId);
                     if (p && simRef.current.phase === 'LIVE') executeTackle(p);
                   }}
-                  className="w-16 h-16 rounded-full bg-[#191F2F]/85 border-2 border-card-yellow/85 text-card-yellow font-label text-xs font-bold uppercase active:scale-95 cursor-pointer flex items-center justify-center touch-none"
+                  className="w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 rounded-full bg-[#191F2F]/85 border-2 border-card-yellow/85 text-card-yellow font-label text-[10px] sm:text-xs font-bold uppercase active:scale-95 cursor-pointer flex items-center justify-center touch-none"
                 >
                   Tackle
                 </button>
@@ -2738,7 +2591,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
                       executeHeader(p, false, sim.joystick.dz);
                     }
                   }}
-                  className="w-18 h-18 rounded-full bg-pitch-green/95 border-2 border-white text-dark-on-primary-container font-label text-sm font-extrabold uppercase active:scale-95 cursor-pointer flex items-center justify-center shadow-lg touch-none"
+                  className="w-14 h-14 sm:w-16 sm:h-16 md:w-18 md:h-18 rounded-full bg-pitch-green/95 border-2 border-white text-dark-on-primary-container font-label text-xs sm:text-sm font-extrabold uppercase active:scale-95 cursor-pointer flex items-center justify-center shadow-lg touch-none"
                 >
                   Pass
                 </button>
@@ -2789,7 +2642,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
                     simRef.current.shootChargeVal = 0;
                     setShotCharge(0);
                   }}
-                  className="w-18 h-18 rounded-full bg-electric-blue border-2 border-white text-dark-on-primary-container font-label text-sm font-extrabold uppercase active:scale-95 cursor-pointer flex items-center justify-center shadow-lg touch-none"
+                  className="w-14 h-14 sm:w-16 sm:h-16 md:w-18 md:h-18 rounded-full bg-electric-blue border-2 border-white text-dark-on-primary-container font-label text-xs sm:text-sm font-extrabold uppercase active:scale-95 cursor-pointer flex items-center justify-center shadow-lg touch-none"
                 >
                   Shoot
                 </button>
@@ -2800,21 +2653,20 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
         })()}
       </div>
 
-      {/* BOTTOM LIVE CONTROL HINT STRIP */}
-      <footer className="relative z-20 w-full px-4 sm:px-6 py-2 bg-[#080E1D]/92 border-t border-dark-outline-variant/80 flex flex-wrap items-center justify-between gap-2 text-xs font-label uppercase text-metallic-silver">
-        <div className="flex flex-wrap items-center gap-3 sm:gap-4">
-          <span>WASD / Joystick: Move</span>
-          <span>Space / Pass: Pass</span>
-          <span>K / Shoot: Shoot (Hold)</span>
-          <span>Q / Player Switch: Manual Switch</span>
-          <span>C: TV Camera</span>
-        </div>
-        <div className="flex items-center gap-3">
-          <span className="text-dark-on-surface-variant">
-            Possession: {userPossPct}% – {aiPossPct}%
-          </span>
-        </div>
-      </footer>
+      {/* COMPACT ANIMATED SETTINGS PANEL (HIDDEN UNTIL SETTINGS ICON IS TAPPED) */}
+      <MatchSettingsPanel
+        open={settingsOpen}
+        isPaused={manualPaused || phase === 'PAUSED'}
+        settings={settings}
+        cameraMode={cameraMode}
+        onClose={handleCloseSettings}
+        onPauseMatch={handlePauseMatch}
+        onResumeMatch={handleResumeMatch}
+        onUpdateSettings={onUpdateSettings}
+        onChangeCameraMode={setCameraMode}
+        onToggleSound={onToggleSound}
+        onExitToMenu={onExitToMenu}
+      />
     </div>
   );
 };

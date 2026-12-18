@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { LandscapeGuardOverlay } from './components/LandscapeGuardOverlay';
 import { MainMenu } from './components/MainMenu';
 import { MatchEngine } from './components/MatchEngine';
 import { PlayerSelection } from './components/PlayerSelection';
@@ -7,6 +8,7 @@ import { StadiumSelection } from './components/StadiumSelection';
 import { TeamSelection } from './components/TeamSelection';
 import { TopBroadcastHeader } from './components/TopBroadcastHeader';
 import { CLUBS, DEFAULT_SETTINGS, STITCH_IMAGES } from './data/gameData';
+import { useLandscapeOrientation } from './hooks/useLandscapeOrientation';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import { ClubId, GameSettings, MatchSelection, ScreenId, SuperstarId } from './types/game';
@@ -40,6 +42,7 @@ export default function App() {
   const [bgImgErr, setBgImgErr] = useState(false);
 
   const isOnline = useOnlineStatus();
+  const { needsRotatePrompt, tryLockLandscape } = useLandscapeOrientation();
   const {
     canPromptInstall,
     isInstalled,
@@ -124,20 +127,31 @@ export default function App() {
     }
   };
 
+  const handleStartMatch = () => {
+    void tryLockLandscape(true);
+    setScreen('MATCH');
+  };
+
   if (screen === 'MATCH') {
     return (
-      <MatchEngine
-        selection={selection}
-        settings={settings}
-        onUpdateSelection={handleUpdateSelection}
-        onExitToMenu={() => setScreen('MAIN_MENU')}
-        onToggleSound={handleToggleSound}
-      />
+      <>
+        <MatchEngine
+          selection={selection}
+          settings={settings}
+          onUpdateSettings={handleUpdateSettings}
+          onExitToMenu={() => setScreen('MAIN_MENU')}
+          onToggleSound={handleToggleSound}
+        />
+        <LandscapeGuardOverlay
+          visible={needsRotatePrompt}
+          onRetryLock={() => tryLockLandscape(true)}
+        />
+      </>
     );
   }
 
   return (
-    <div className="relative min-h-screen w-full overflow-x-hidden bg-dark-surface flex flex-col justify-between">
+    <div className="relative min-h-[100dvh] w-full overflow-x-hidden bg-dark-surface flex flex-col justify-between pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
       {/* Animated Football Stadium Backdrop + Broadcast Lighting Atmosphere */}
       <div className="fixed inset-0 z-0 pointer-events-none overflow-hidden">
         {!bgImgErr ? (
@@ -180,7 +194,7 @@ export default function App() {
           onSelectSuperstar={handleSelectSuperstar}
           onSelectClub={handleSelectClub}
           onNavigate={setScreen}
-          onStartMatch={() => setScreen('MATCH')}
+          onStartMatch={handleStartMatch}
         />
       )}
 
@@ -188,7 +202,7 @@ export default function App() {
         <TeamSelection
           selection={selection}
           onUpdateSelection={handleUpdateSelection}
-          onStartMatch={() => setScreen('MATCH')}
+          onStartMatch={handleStartMatch}
           onBack={() => setScreen('MAIN_MENU')}
         />
       )}
@@ -219,7 +233,7 @@ export default function App() {
       )}
 
       {/* BOTTOM LANDSCAPE CONTROL & RULES STRIP */}
-      <footer className="relative z-10 w-full px-4 sm:px-page-margin py-gutter-md border-t border-dark-outline-variant/60 bg-dark-surface-container-lowest/90 flex flex-wrap items-center justify-between gap-gutter-md">
+      <footer className="hidden md:flex relative z-10 w-full px-4 sm:px-page-margin py-gutter-md border-t border-dark-outline-variant/60 bg-dark-surface-container-lowest/90 flex-wrap items-center justify-between gap-gutter-md">
         <div className="flex flex-wrap items-center gap-gutter-md sm:gap-gutter-lg">
           <div className="flex items-center gap-gutter-xs text-metallic-silver">
             <span className="material-symbols-outlined text-title-md text-electric-blue" aria-hidden="true">
@@ -268,6 +282,11 @@ export default function App() {
           </div>
         </div>
       </footer>
+
+      <LandscapeGuardOverlay
+        visible={needsRotatePrompt}
+        onRetryLock={() => tryLockLandscape(true)}
+      />
     </div>
   );
 }
