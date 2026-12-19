@@ -2,6 +2,9 @@ import * as THREE from 'three';
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import { ClubId, KitVariant } from '../types/game';
 import { LoadedPlayerAssets } from './playerAssetLoader';
+import type { CelebrationType, FacialExpression } from './celebrationSystem';
+
+export type { CelebrationType, FacialExpression };
 
 export type ShotStyle =
   | 'normal'
@@ -95,6 +98,13 @@ export interface PlayerRig {
     leftLeg: THREE.Bone | null;
     rightLeg: THREE.Bone | null;
   };
+  shirtMesh?: THREE.SkinnedMesh | null;
+  bareTorsoMesh?: THREE.SkinnedMesh | null;
+  shirtTexture?: THREE.Texture | null;
+  shirtColorHex?: string;
+  currentExpression?: FacialExpression;
+  setExpression?: (expr: FacialExpression) => void;
+  setShirtless?: (off: boolean) => void;
   dispose: () => void;
 }
 
@@ -1148,6 +1158,237 @@ function createBodySkinTexture(
 }
 
 /**
+ * Generates an athletic muscular shirtless torso texture matching Ronaldo's
+ * sun-tanned Iberian skin tone (#d59365) mapped onto the cloned Shirt_Material UV layout.
+ */
+function createBareTorsoTexture(skinHex: string, maxAnisotropy: number): THREE.CanvasTexture {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = skinHex;
+  ctx.fillRect(0, 0, size, size);
+
+  // Subtle sweat & warm muscular sheen gradients across chest, abs & upper back
+  const baseGrad = ctx.createLinearGradient(0, 0, 0, size);
+  baseGrad.addColorStop(0, 'rgba(255, 224, 198, 0.22)');
+  baseGrad.addColorStop(0.32, 'rgba(213, 147, 101, 0.0)');
+  baseGrad.addColorStop(0.68, 'rgba(130, 74, 42, 0.22)');
+  baseGrad.addColorStop(1, 'rgba(92, 48, 26, 0.34)');
+  ctx.fillStyle = baseGrad;
+  ctx.fillRect(0, 0, size, size);
+
+  const drawTorsoFront = (cx: number) => {
+    // Collarbones
+    ctx.strokeStyle = 'rgba(110, 62, 34, 0.42)';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(cx - 58, 128);
+    ctx.quadraticCurveTo(cx - 24, 142, cx - 6, 136);
+    ctx.moveTo(cx + 58, 128);
+    ctx.quadraticCurveTo(cx + 24, 142, cx + 6, 136);
+    ctx.stroke();
+
+    // Sculpted pectorals
+    [-1, 1].forEach((s) => {
+      const pg = ctx.createRadialGradient(cx + s * 36, 178, 8, cx + s * 36, 184, 48);
+      pg.addColorStop(0, 'rgba(255, 222, 194, 0.32)');
+      pg.addColorStop(0.72, 'rgba(213, 147, 101, 0.0)');
+      pg.addColorStop(1, 'rgba(98, 52, 28, 0.42)');
+      ctx.fillStyle = pg;
+      ctx.beginPath();
+      ctx.ellipse(cx + s * 34, 186, 38, 28, s * 0.1, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Lower pec crease shadow
+      ctx.strokeStyle = 'rgba(84, 42, 20, 0.48)';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.moveTo(cx + s * 6, 204);
+      ctx.quadraticCurveTo(cx + s * 34, 218, cx + s * 68, 198);
+      ctx.stroke();
+    });
+
+    // Sternum groove & linea alba
+    ctx.strokeStyle = 'rgba(88, 46, 24, 0.36)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(cx, 152);
+    ctx.lineTo(cx, 355);
+    ctx.stroke();
+
+    // 6-pack abs & obliques
+    for (let row = 0; row < 3; row++) {
+      const ay = 236 + row * 36;
+      [-1, 1].forEach((s) => {
+        const ag = ctx.createRadialGradient(cx + s * 17, ay, 2, cx + s * 17, ay + 4, 20);
+        ag.addColorStop(0, 'rgba(255, 222, 196, 0.25)');
+        ag.addColorStop(1, 'rgba(86, 44, 22, 0.38)');
+        ctx.fillStyle = ag;
+        ctx.beginPath();
+        ctx.roundRect(cx + (s < 0 ? -34 : 3), ay - 12, 31, 26, 9);
+        ctx.fill();
+      });
+    }
+    [-1, 1].forEach((s) => {
+      ctx.strokeStyle = 'rgba(86, 44, 22, 0.34)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(cx + s * 42, 222);
+      ctx.quadraticCurveTo(cx + s * 58, 286, cx + s * 40, 352);
+      ctx.stroke();
+    });
+  };
+
+  // Paint chest anatomy across both UV shirt panels (front & back mirror)
+  drawTorsoFront(132);
+  // Subtle athletic back traps/lats/spine groove on back panel
+  const backCx = 382;
+  ctx.strokeStyle = 'rgba(88, 46, 24, 0.38)';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(backCx, 130);
+  ctx.lineTo(backCx, 355);
+  ctx.stroke();
+  [-1, 1].forEach((s) => {
+    const lg = ctx.createRadialGradient(backCx + s * 36, 210, 6, backCx + s * 36, 210, 48);
+    lg.addColorStop(0, 'rgba(255, 222, 196, 0.22)');
+    lg.addColorStop(1, 'rgba(86, 44, 22, 0.38)');
+    ctx.fillStyle = lg;
+    ctx.beginPath();
+    ctx.ellipse(backCx + s * 34, 206, 36, 56, s * -0.18, 0, Math.PI * 2);
+    ctx.fill();
+  });
+
+  // Subtle pore grain for close-up realism
+  const rng = createSeededRng(7007);
+  for (let i = 0; i < 650; i++) {
+    ctx.fillStyle = rng() > 0.5 ? 'rgba(255,226,204,0.08)' : 'rgba(80,40,18,0.1)';
+    ctx.fillRect(rng() * size, rng() * size, 1.5, 1.5);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.flipY = false;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAnisotropy;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Paints photorealistic UV-verified facial expressions directly onto the star
+ * character's 1024x1024 face canvas (called ONLY on expression change — zero per-frame cost).
+ */
+function paintStarFacialExpression(
+  canvas: HTMLCanvasElement,
+  baseSnapshot: ImageData,
+  expr: FacialExpression,
+  isRonaldo: boolean
+) {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  ctx.putImageData(baseSnapshot, 0, 0);
+  if (expr === 'neutral') return;
+
+  // Logical 1024x1024 face frame rotated 90° CCW (forehead left, chin right, centerline y=579)
+  ctx.save();
+  ctx.translate(canvas.width / 2, canvas.height / 2);
+  ctx.rotate(-Math.PI / 2);
+  ctx.translate(-512, -512);
+
+  if (expr === 'roar') {
+    // Passionate open-mouth SIUUU roar / celebration scream
+    ctx.fillStyle = '#310d0f';
+    ctx.beginPath();
+    ctx.ellipse(349, 579, 17, 36, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Upper teeth highlight
+    ctx.fillStyle = 'rgba(248, 245, 238, 0.92)';
+    ctx.beginPath();
+    ctx.roundRect(334, 553, 8, 52, 3);
+    ctx.fill();
+    // Lower teeth rim
+    ctx.fillStyle = 'rgba(232, 224, 214, 0.65)';
+    ctx.beginPath();
+    ctx.roundRect(357, 560, 5, 38, 2);
+    ctx.fill();
+    // Tense stretched lips border
+    ctx.strokeStyle = isRonaldo ? '#9d5d4e' : '#a86757';
+    ctx.lineWidth = 4.5;
+    ctx.beginPath();
+    ctx.ellipse(349, 579, 18.5, 37.5, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    // Furrowed intense brow shadow & forehead lines
+    ctx.strokeStyle = 'rgba(68, 34, 18, 0.42)';
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.moveTo(192, 542);
+    ctx.quadraticCurveTo(205, 579, 192, 616);
+    ctx.stroke();
+    // Flushed adrenaline cheeks
+    [514, 646].forEach((cy) => {
+      const cg = ctx.createRadialGradient(288, cy, 4, 288, cy, 42);
+      cg.addColorStop(0, 'rgba(218, 86, 68, 0.24)');
+      cg.addColorStop(1, 'rgba(218, 86, 68, 0)');
+      ctx.fillStyle = cg;
+      ctx.beginPath();
+      ctx.arc(288, cy, 42, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  } else if (expr === 'smile') {
+    // Warm beaming joyful smile (authentic Messi skyward / teammate celebration)
+    ctx.fillStyle = '#3b1516';
+    ctx.beginPath();
+    ctx.moveTo(340, 536);
+    ctx.quadraticCurveTo(366, 579, 340, 622);
+    ctx.quadraticCurveTo(348, 579, 340, 536);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(250, 246, 240, 0.9)';
+    ctx.beginPath();
+    ctx.moveTo(342, 545);
+    ctx.quadraticCurveTo(352, 579, 342, 613);
+    ctx.lineTo(347, 610);
+    ctx.quadraticCurveTo(356, 579, 347, 548);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#9e5d4d';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(337, 532);
+    ctx.quadraticCurveTo(368, 579, 337, 626);
+    ctx.stroke();
+  } else if (expr === 'intense') {
+    // Determined furrowed brow & set jaw
+    ctx.strokeStyle = 'rgba(64, 34, 18, 0.36)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(190, 534);
+    ctx.lineTo(208, 566);
+    ctx.moveTo(190, 624);
+    ctx.lineTo(208, 592);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(92, 46, 36, 0.48)';
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.moveTo(346, 542);
+    ctx.lineTo(346, 616);
+    ctx.stroke();
+  } else if (expr === 'disappointed') {
+    // Downturned mouth corners
+    ctx.strokeStyle = 'rgba(92, 46, 38, 0.52)';
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.moveTo(355, 538);
+    ctx.quadraticCurveTo(338, 579, 355, 620);
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
+/**
  * Generates an ultra-crisp 2048x2048 kit jersey texture aligned to Ch38_Shirt UV atlas.
  */
 function createKitShirtTexture(
@@ -1830,6 +2071,9 @@ export function createFootballerRig(
     rightLeg: null,
   };
 
+  let shirtMeshRef: THREE.SkinnedMesh | null = null;
+  let bareTorsoMeshRef: THREE.SkinnedMesh | null = null;
+
   clonedModel.traverse((obj) => {
     if ((obj as THREE.Bone).isBone) {
       const b = obj as THREE.Bone;
@@ -1873,6 +2117,7 @@ export function createFootballerRig(
       mesh.material = bodyMat;
     } else if (mesh.name.includes('Shirt') || matName === 'Shirt_Material') {
       mesh.material = shirtMat;
+      shirtMeshRef = mesh;
     } else if (mesh.name.includes('Shorts') || matName === 'Shorts_Material') {
       mesh.material = shortsMat;
     } else if (mesh.name.includes('Socks') || matName === 'Socks_Material') {
@@ -2023,6 +2268,69 @@ export function createFootballerRig(
     actions.idle.play();
   }
 
+  // Optional bare athletic torso clone ONLY for Ronaldo (supports rare shirt-removal celebration!)
+  if (app.playerId === 'ronaldo' && shirtMeshRef) {
+    const srcShirt = shirtMeshRef as THREE.SkinnedMesh;
+    const bareGeo = srcShirt.geometry.clone();
+    const bPos = bareGeo.attributes.position;
+    for (let i = 0; i < bPos.count; i++) {
+      const x = bPos.getX(i);
+      const y = bPos.getY(i);
+      const z = bPos.getZ(i);
+      // Taper slightly inward so bare torso sits athletic & flush without poking into jersey sleeves
+      bPos.setXYZ(i, x * 0.945, y > 1.44 ? y - 0.012 : y, z * 0.925);
+    }
+    bPos.needsUpdate = true;
+    bareGeo.computeVertexNormals();
+    const bareTex = createBareTorsoTexture(trait.skin, maxAnisotropy);
+    const bareMat = new THREE.MeshPhysicalMaterial({
+      map: bareTex,
+      normalMap: skinNormalTex,
+      normalScale: new THREE.Vector2(0.32, 0.32),
+      roughness: 0.38,
+      metalness: 0.03,
+      sheen: 0.35,
+      sheenColor: new THREE.Color('#f5c09e'),
+      clearcoat: 0.24,
+      clearcoatRoughness: 0.26,
+      envMapIntensity: 0.95,
+    });
+    const bareSkinned = new THREE.SkinnedMesh(bareGeo, bareMat);
+    bareSkinned.bind(srcShirt.skeleton, srcShirt.bindMatrix.clone());
+    bareSkinned.position.copy(srcShirt.position);
+    bareSkinned.rotation.copy(srcShirt.rotation);
+    bareSkinned.scale.copy(srcShirt.scale);
+    bareSkinned.castShadow = true;
+    bareSkinned.receiveShadow = false;
+    bareSkinned.frustumCulled = false;
+    bareSkinned.visible = false;
+    (srcShirt.parent ?? clonedModel).add(bareSkinned);
+    bareTorsoMeshRef = bareSkinned;
+    disposables.push(bareGeo, bareTex, bareMat);
+  }
+
+  // UV-verified dynamic facial expression switcher for Ronaldo & Messi (zero per-frame overhead)
+  let currentExpression: FacialExpression = 'neutral';
+  let setExpressionFn: ((expr: FacialExpression) => void) | undefined;
+  if (isStar && bodyTex.image instanceof HTMLCanvasElement) {
+    const faceCanvas = bodyTex.image as HTMLCanvasElement;
+    const faceCtx = faceCanvas.getContext('2d');
+    const baseSnapshot = faceCtx ? faceCtx.getImageData(0, 0, faceCanvas.width, faceCanvas.height) : null;
+    if (baseSnapshot) {
+      setExpressionFn = (expr: FacialExpression) => {
+        if (currentExpression === expr) return;
+        currentExpression = expr;
+        paintStarFacialExpression(faceCanvas, baseSnapshot, expr, app.playerId === 'ronaldo');
+        bodyTex.needsUpdate = true;
+      };
+    }
+  }
+
+  const setShirtlessFn = (off: boolean) => {
+    if (shirtMeshRef) shirtMeshRef.visible = !off;
+    if (bareTorsoMeshRef) bareTorsoMeshRef.visible = off;
+  };
+
   return {
     root,
     modelGroup,
@@ -2032,6 +2340,22 @@ export function createFootballerRig(
     currentLocomotion: 'idle',
     lastOneShot: 'none',
     bones,
+    shirtMesh: shirtMeshRef,
+    bareTorsoMesh: bareTorsoMeshRef,
+    shirtTexture: shirtTex,
+    shirtColorHex:
+      app.playerId === 'referee'
+        ? '#111827'
+        : app.clubId === 'real_madrid'
+        ? app.kitVariant === 'home'
+          ? '#F8FAFC'
+          : '#0F172A'
+        : app.kitVariant === 'home'
+        ? '#004B96'
+        : '#38BDF8',
+    currentExpression,
+    setExpression: setExpressionFn,
+    setShirtless: setShirtlessFn,
     dispose: () => {
       mixer.stopAllAction();
       mixer.uncacheRoot(clonedModel);
@@ -2291,11 +2615,22 @@ export interface AnimationInput {
   headerTimer?: number;
   diveDir: number;
   refSignal?: RefereeSignal;
-  celebration?: 'siuuu' | 'skyward' | 'slide' | 'hug' | 'motivate' | 'argue' | 'handshake' | null;
+  celebration?: CelebrationType | null;
   celebrationTime?: number;
+  shirtless?: boolean;
+  expression?: FacialExpression;
   interaction?: PlayerInteraction | null;
   interactionTime?: number;
   lookAtAngle?: number;
+}
+
+export function getRightHandWorldPos(rig: PlayerRig, out: THREE.Vector3): THREE.Vector3 {
+  if (rig.bones.rightHand) {
+    rig.bones.rightHand.getWorldPosition(out);
+    return out;
+  }
+  out.set(rig.root.position.x + 0.35, rig.root.position.y + 1.85, rig.root.position.z);
+  return out;
 }
 
 function transitionLocomotion(rig: PlayerRig, next: LocomotionState, fadeSec = 0.14) {
@@ -2368,19 +2703,36 @@ export function animatePlayerRig(rig: PlayerRig, anim: AnimationInput) {
   }
   rig.lastOneShot = wantOneShot;
 
+  // Apply dynamic facial expression & shirtless toggle cleanly (only updates on change!)
+  if (rig.setExpression) {
+    rig.setExpression(anim.expression ?? 'neutral');
+  }
+  if (rig.setShirtless) {
+    rig.setShirtless(Boolean(anim.shirtless));
+  }
+
   // 2. Locomotion state & speed scaling on skeletal mixer
-  if (anim.celebration === 'siuuu') {
+  if (anim.celebration === 'siuuu' || anim.celebration === 'siuuu_shirt') {
     const ct = anim.celebrationTime ?? 0;
-    if (ct < 0.72) {
+    const cutoff = anim.celebration === 'siuuu_shirt' ? 0.85 : 0.78;
+    if (ct < cutoff && anim.speed > 1.2) {
       transitionLocomotion(rig, 'run', 0.08);
       if (rig.actions.run) rig.actions.run.timeScale = 1.5;
     } else {
       transitionLocomotion(rig, 'idle', 0.1);
     }
-  } else if (anim.celebration === 'hug') {
+  } else if (
+    anim.celebration === 'hug' ||
+    anim.celebration === 'captain_hug' ||
+    anim.celebration === 'jump_wave' ||
+    anim.celebration === 'arms_out' ||
+    anim.celebration === 'fist_pump' ||
+    anim.celebration === 'clap_cheer' ||
+    anim.celebration === 'point_scorer'
+  ) {
     if (anim.speed > 1.4) {
       transitionLocomotion(rig, 'run', 0.08);
-      if (rig.actions.run) rig.actions.run.timeScale = 1.32;
+      if (rig.actions.run) rig.actions.run.timeScale = 1.35;
     } else {
       transitionLocomotion(rig, 'idle', 0.1);
     }
@@ -2429,15 +2781,16 @@ export function animatePlayerRig(rig: PlayerRig, anim: AnimationInput) {
 
   if (anim.celebration) {
     const ct = anim.celebrationTime ?? 0;
+    const pOff = anim.phaseOffset;
     if (anim.celebration === 'siuuu') {
-      if (ct < 0.72) {
-        // Phase 1: Sprint toward corner flag pumping fist
+      if (ct < 0.78) {
+        // Phase 1: Sprint toward touchline / corner flag pumping fist
         rig.modelGroup.position.y = Math.abs(Math.sin(ct * 14)) * 0.06;
         rotateParentSpace(b.rightShoulder, _axisZ, -0.72);
         rotateParentSpace(b.rightForeArm, _axisX, -0.65);
-      } else if (ct < 1.32) {
+      } else if (ct < 1.38) {
         // Phase 2: Iconic soar & 180° mid-air spin
-        const p = (ct - 0.72) / 0.6;
+        const p = (ct - 0.78) / 0.6;
         const arc = Math.sin(p * Math.PI);
         rig.modelGroup.position.y = arc * 1.18;
         rig.modelGroup.rotation.y = p * Math.PI;
@@ -2446,11 +2799,11 @@ export function animatePlayerRig(rig: PlayerRig, anim: AnimationInput) {
         rotateParentSpace(b.leftLeg, _axisX, 0.55 * arc);
         rotateParentSpace(b.rightLeg, _axisX, 0.55 * arc);
       } else {
-        // Phase 3: SIUUU wide power stance facing the stands
-        const impact = Math.max(0, 1 - (ct - 1.32) * 4);
+        // Phase 3: SIUUU wide power stance facing the stands, roaring
+        const impact = Math.max(0, 1 - (ct - 1.38) * 4);
         rig.modelGroup.position.y = -0.14 - impact * 0.06;
         rig.modelGroup.rotation.y = Math.PI;
-        rotateParentSpace(b.spine2, _axisX, -0.24);
+        rotateParentSpace(b.spine2, _axisX, -0.26);
         rotateParentSpace(b.head, _axisX, -0.34);
         rotateParentSpace(b.leftUpLeg, _axisZ, -0.34);
         rotateParentSpace(b.rightUpLeg, _axisZ, 0.34);
@@ -2464,13 +2817,115 @@ export function animatePlayerRig(rig: PlayerRig, anim: AnimationInput) {
         rotateParentSpace(b.rightShoulder, _axisX, 0.44);
       }
       return;
+    } else if (anim.celebration === 'siuuu_shirt') {
+      if (ct < 0.85) {
+        // Phase 1: Explosive touchline sprint gripping jersey hem
+        rig.modelGroup.position.y = Math.abs(Math.sin(ct * 14.5)) * 0.06;
+        rotateParentSpace(b.leftShoulder, _axisX, -0.42);
+        rotateParentSpace(b.rightShoulder, _axisX, -0.42);
+        rotateParentSpace(b.leftForeArm, _axisX, -0.58);
+        rotateParentSpace(b.rightForeArm, _axisX, -0.58);
+      } else if (ct < 1.2) {
+        // Phase 2: Pulling jersey straight up overhead!
+        const p = (ct - 0.85) / 0.35;
+        rotateParentSpace(b.leftShoulder, _axisX, -0.5 - p * 1.45);
+        rotateParentSpace(b.rightShoulder, _axisX, -0.5 - p * 1.45);
+        rotateParentSpace(b.leftShoulder, _axisZ, 0.28 * p);
+        rotateParentSpace(b.rightShoulder, _axisZ, -0.28 * p);
+        rotateParentSpace(b.spine2, _axisX, -0.14 * p);
+        rotateParentSpace(b.head, _axisX, -0.22 * p);
+      } else {
+        // Phase 3: Shirtless athletic roar, waving cloth jersey overhead with right hand!
+        const wave = Math.sin(ct * 9.5);
+        const hop = Math.max(0, Math.sin(Math.min(1, (ct - 1.2) / 0.42) * Math.PI)) * 0.26;
+        rig.modelGroup.position.y = hop - 0.08;
+        rotateParentSpace(b.spine2, _axisX, -0.28);
+        rotateParentSpace(b.head, _axisX, -0.32 + Math.sin(ct * 5) * 0.06);
+        rotateParentSpace(b.leftUpLeg, _axisZ, -0.24);
+        rotateParentSpace(b.rightUpLeg, _axisZ, 0.24);
+        rotateParentSpace(b.leftLeg, _axisX, 0.22);
+        rotateParentSpace(b.rightLeg, _axisX, 0.22);
+        // Right arm high spinning the cloth jersey overhead
+        rotateParentSpace(b.rightShoulder, _axisZ, -1.55);
+        rotateParentSpace(b.rightShoulder, _axisX, -0.35 + wave * 0.42);
+        rotateParentSpace(b.rightForeArm, _axisY, wave * 0.55);
+        // Left arm clenched flex across side/chest
+        rotateParentSpace(b.leftShoulder, _axisZ, 0.72);
+        rotateParentSpace(b.leftShoulder, _axisX, -0.22);
+        rotateParentSpace(b.leftForeArm, _axisX, -0.82);
+      }
+      return;
+    } else if (anim.celebration === 'captain_hug') {
+      const arrived = anim.speed < 1.3;
+      const bounce = arrived ? Math.abs(Math.sin(anim.elapsed * 6.8 + pOff)) * 0.1 : 0;
+      rig.modelGroup.position.y = bounce;
+      rotateParentSpace(b.leftShoulder, _axisX, arrived ? -1.12 : -0.58);
+      rotateParentSpace(b.rightShoulder, _axisX, arrived ? -1.12 : -0.58);
+      rotateParentSpace(b.leftArm, _axisY, arrived ? 0.52 : 0.22);
+      rotateParentSpace(b.rightArm, _axisY, arrived ? -0.52 : -0.22);
+      if (arrived) {
+        const pat = Math.sin(anim.elapsed * 8.5 + pOff) * 0.18;
+        rotateParentSpace(b.rightForeArm, _axisX, -0.45 + pat);
+        rotateParentSpace(b.spine2, _axisX, 0.14);
+      }
+      return;
     } else if (anim.celebration === 'hug') {
-      const hop = anim.speed < 1.4 ? Math.abs(Math.sin(anim.elapsed * 7.5)) * 0.14 : 0;
+      const arrived = anim.speed < 1.4;
+      const hop = arrived ? Math.abs(Math.sin(anim.elapsed * 7.2 + pOff)) * 0.14 : 0;
       rig.modelGroup.position.y = hop;
-      rotateParentSpace(b.leftShoulder, _axisX, -0.92);
-      rotateParentSpace(b.rightShoulder, _axisX, -0.92);
+      rotateParentSpace(b.leftShoulder, _axisX, arrived ? -0.96 : -0.45);
+      rotateParentSpace(b.rightShoulder, _axisX, arrived ? -0.96 : -0.45);
       rotateParentSpace(b.leftArm, _axisY, 0.42);
       rotateParentSpace(b.rightArm, _axisY, -0.42);
+      return;
+    } else if (anim.celebration === 'fist_pump') {
+      const pump = Math.sin(anim.elapsed * 9.2 + pOff);
+      rig.modelGroup.position.y = Math.max(0, pump) * 0.18;
+      rotateParentSpace(b.rightShoulder, _axisZ, -1.22);
+      rotateParentSpace(b.rightShoulder, _axisX, -0.45 - pump * 0.35);
+      rotateParentSpace(b.rightForeArm, _axisX, -0.68);
+      rotateParentSpace(b.leftShoulder, _axisZ, 0.48);
+      rotateParentSpace(b.spine2, _axisX, -0.14);
+      return;
+    } else if (anim.celebration === 'arms_out') {
+      const sway = Math.sin(anim.elapsed * 4.5 + pOff) * 0.14;
+      rig.modelGroup.position.y = anim.speed < 1.4 ? Math.abs(Math.sin(anim.elapsed * 5.2 + pOff)) * 0.08 : 0;
+      rotateParentSpace(b.leftShoulder, _axisZ, 1.15 + sway);
+      rotateParentSpace(b.rightShoulder, _axisZ, -1.15 - sway);
+      rotateParentSpace(b.spine2, _axisX, -0.2);
+      rotateParentSpace(b.head, _axisX, -0.24);
+      return;
+    } else if (anim.celebration === 'jump_wave') {
+      const jmp = Math.abs(Math.sin(anim.elapsed * 6.4 + pOff));
+      rig.modelGroup.position.y = anim.speed < 1.4 ? jmp * 0.42 : 0;
+      rotateParentSpace(b.leftShoulder, _axisZ, 1.38);
+      rotateParentSpace(b.rightShoulder, _axisZ, -1.38);
+      rotateParentSpace(b.leftShoulder, _axisX, -0.25 + Math.sin(anim.elapsed * 9 + pOff) * 0.25);
+      rotateParentSpace(b.rightShoulder, _axisX, -0.25 - Math.sin(anim.elapsed * 9 + pOff) * 0.25);
+      return;
+    } else if (anim.celebration === 'clap_cheer') {
+      const clap = Math.sin(anim.elapsed * 13.5 + pOff);
+      rotateParentSpace(b.leftShoulder, _axisX, -0.92);
+      rotateParentSpace(b.rightShoulder, _axisX, -0.92);
+      rotateParentSpace(b.leftForeArm, _axisY, -0.58 + clap * 0.34);
+      rotateParentSpace(b.rightForeArm, _axisY, 0.58 - clap * 0.34);
+      rotateParentSpace(b.head, _axisX, -0.14);
+      return;
+    } else if (anim.celebration === 'point_scorer') {
+      const nod = Math.sin(anim.elapsed * 6 + pOff) * 0.12;
+      rotateParentSpace(b.rightShoulder, _axisX, -1.18 + nod);
+      rotateParentSpace(b.rightArm, _axisZ, -0.22);
+      rotateParentSpace(b.leftShoulder, _axisZ, 0.52);
+      rotateParentSpace(b.spine2, _axisX, -0.12);
+      return;
+    } else if (anim.celebration === 'dejected') {
+      // Opponent hands on hips, bowed head looking deflated
+      rotateParentSpace(b.spine2, _axisX, 0.22);
+      rotateParentSpace(b.head, _axisX, 0.32);
+      rotateParentSpace(b.leftShoulder, _axisZ, 0.42);
+      rotateParentSpace(b.rightShoulder, _axisZ, -0.42);
+      rotateParentSpace(b.leftForeArm, _axisY, -0.45);
+      rotateParentSpace(b.rightForeArm, _axisY, 0.45);
       return;
     } else if (anim.celebration === 'handshake') {
       rotateParentSpace(b.rightShoulder, _axisX, -0.78);
@@ -2491,13 +2946,15 @@ export function animatePlayerRig(rig: PlayerRig, anim: AnimationInput) {
       rotateParentSpace(b.head, _axisY, wave * 0.25);
       return;
     } else if (anim.celebration === 'skyward') {
-      rotateParentSpace(b.leftShoulder, _axisZ, 1.35);
-      rotateParentSpace(b.rightShoulder, _axisZ, -1.35);
+      const gentle = Math.sin(anim.elapsed * 3.8) * 0.06;
+      rotateParentSpace(b.leftShoulder, _axisZ, 1.35 + gentle);
+      rotateParentSpace(b.rightShoulder, _axisZ, -1.35 - gentle);
       rotateParentSpace(b.leftShoulder, _axisX, -0.45);
       rotateParentSpace(b.rightShoulder, _axisX, -0.45);
       rotateParentSpace(b.head, _axisX, -0.38);
       return;
     } else {
+      // Knee slide
       rig.modelGroup.position.y = -0.34;
       rig.modelGroup.rotation.x = -0.18;
       rotateParentSpace(b.leftUpLeg, _axisX, -0.65);

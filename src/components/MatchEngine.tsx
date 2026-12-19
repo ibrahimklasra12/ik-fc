@@ -15,12 +15,22 @@ import {
   createActivePlayerIndicator,
   createFootballerRig,
   createRefereeRig,
+  getRightHandWorldPos,
   PlayerInteraction,
   PlayerRig,
   RefereeSignal,
   ShotStyle,
   SkillStyle,
 } from '../three/playerModel';
+import {
+  buildCelebrationPlan,
+  CelebrationPlan,
+  CelebrationType,
+  computeCelebrationCamera,
+  FacialExpression,
+  ShirtClothSim,
+  updateCelebrationChoreography,
+} from '../three/celebrationSystem';
 import { afterSoftwareDraw, createStadiumRenderer } from '../three/rendererSetup';
 import {
   buildStadium3D,
@@ -186,6 +196,7 @@ interface MatchStats {
 const _camTargetPos = new THREE.Vector3();
 const _camTargetLook = new THREE.Vector3();
 const _camCurrentLook = new THREE.Vector3();
+const _handWorldPos = new THREE.Vector3();
 
 function clamp(v: number, min: number, max: number) {
   return Math.max(min, Math.min(max, v));
@@ -632,8 +643,9 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
     goalTargetX: 48,
     goalTargetZ: 30,
     goalHuggerIds: [] as string[],
-    goalCelebrationType: 'slide' as 'siuuu' | 'skyward' | 'slide',
+    goalCelebrationType: 'slide' as CelebrationType,
     goalCelebrationTime: 0,
+    goalCelebrationPlan: null as CelebrationPlan | null,
     crowdExcitement: 0,
     varCtx: null as VarContext | null,
     netRipple: { left: 0, right: 0 },
@@ -1038,6 +1050,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
     sim.replayPlaybackIdx = Math.max(0, sim.replaySnapshot.length - 92);
     sim.replayTimer = 4.2;
     sim.goalCelebrationTime = 0;
+    sim.goalCelebrationPlan = null;
     if (sim.replayGoalOverlaySnapshot) {
       setGoalScorerOverlay(sim.replayGoalOverlaySnapshot);
     }
@@ -1663,6 +1676,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
     // Active Player 3D Indicator (glowing overhead triangle + foot ring + floating nameplate)
     const activeIndicator: ActiveIndicatorHandle = createActivePlayerIndicator();
     scene.add(activeIndicator.group);
+    const shirtCloth = new ShirtClothSim(scene);
 
     // 3D Turf & Grass Spray Particle Pool for kicks, tackles & SIUUU stomps
     const TURF_POOL = 48;
@@ -1839,29 +1853,55 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
       }
       sim.stoppageEvents += 1;
 
+      const captainProfileId =
+        scoringTeam === 'user'
+          ? selection.captainId
+          : sim.players.find((p) => p.team === 'ai' && (p.profileId === 'messi' || p.profileId === 'ronaldo'))?.profileId ??
+            sim.players.find((p) => p.team === 'ai' && p.role !== 'GK')?.profileId ??
+            '';
+
+      const plan = buildCelebrationPlan({
+        scoringTeam,
+        scorerId: scorer.id,
+        scorerProfileId: scorer.profileId,
+        scorerX: scorer.x,
+        scorerZ: scorer.z,
+        scorerGoalsToday: sim.goalsByProfileId[scorer.profileId] ?? 1,
+        scorerYellowCards: scorer.yellowCount,
+        minute,
+        userScore: sim.stats.userScore,
+        aiScore: sim.stats.aiScore,
+        shotStyle: sim.ball.activeShotStyle,
+        captainProfileId,
+        teammates: sim.players.filter((p) => p.team === scoringTeam),
+        opponents: sim.players.filter((p) => p.team !== scoringTeam),
+      });
+
+      sim.goalCelebrationPlan = plan;
       sim.goalScorerId = scorer.id;
       sim.lastGoalShotStyle = sim.ball.activeShotStyle;
-      sim.goalTargetX = scoringTeam === 'user' ? PITCH_HALF_X - 2.4 : -PITCH_HALF_X + 2.4;
-      sim.goalTargetZ = scorer.z >= 0 ? PITCH_HALF_Z - 2.4 : -PITCH_HALF_Z + 2.4;
-      sim.goalHuggerIds = sim.players
-        .filter((p) => p.team === scoringTeam && p.id !== scorer.id && p.role !== 'GK' && !p.sentOff)
-        .sort((a, b) => distXZ(a.x, a.z, scorer.x, scorer.z) - distXZ(b.x, b.z, scorer.x, scorer.z))
-        .slice(0, 3)
-        .map((p) => p.id);
-      sim.goalCelebrationType =
-        scorer.profileId === 'ronaldo'
-          ? 'siuuu'
-          : scorer.profileId === 'messi'
-          ? 'skyward'
-          : 'slide';
+      sim.goalTargetX = plan.runTargetX;
+      sim.goalTargetZ = plan.runTargetZ;
+      sim.goalHuggerIds = plan.participants
+        .filter((part) => part.role === 'captain' || part.role === 'hugger')
+        .map((part) => part.playerId);
+      sim.goalCelebrationType = plan.type;
       sim.goalCelebrationTime = 0;
       sim.crowdExcitement = 1.0;
+
+      stadiumHandle.triggerGoalCelebration(
+        scoringTeam,
+        plan.runTargetX,
+        plan.runTargetZ,
+        plan.duration,
+        plan.isImportantGoal
+      );
 
       const scoringClub = scoringTeam === 'user' ? userClub : aiClub;
       const overlayObj = {
         scorerName: scorer.name,
         number: scorer.number,
-        celebration: scorer.signatureCelebration,
+        celebration: plan.isShirtOff ? 'SHIRT OFF · BOOKED' : scorer.signatureCelebration,
         clubName: scoringTeam === 'user' ? scoringClub.name : aiDisplayName,
         minute,
       };
@@ -1884,13 +1924,13 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
       soundFx.playNetSwish();
       soundFx.playGoalHorn();
       soundFx.playSupporterChant();
+      soundFx.playCelebrationSurge();
       if (scorer.profileId === 'ronaldo') {
         soundFx.playSiuuuRoar();
       }
 
-      const celebDur = scorer.profileId === 'ronaldo' ? 2.75 : 2.1;
       sim.phase = 'GOAL_CELEBRATION';
-      sim.phaseTimer = celebDur;
+      sim.phaseTimer = plan.duration;
       sim.replayGoalTeam = scoringTeam;
       setPhase('GOAL_CELEBRATION');
     };
@@ -2074,56 +2114,48 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
         sim.phaseTimer -= dt;
         sim.goalCelebrationTime += dt;
 
-        // Scorer sprints toward corner flag before leaping into celebration pose; teammates sprint to hug!
-        const scorer = sim.players.find((p) => p.id === sim.goalScorerId);
-        if (scorer) {
-          if (sim.goalCelebrationTime < 0.72) {
-            const dx = sim.goalTargetX - scorer.x;
-            const dz = sim.goalTargetZ - scorer.z;
-            const d = Math.max(0.1, Math.hypot(dx, dz));
-            if (d > 1.2) {
-              scorer.vx = (dx / d) * 8.4;
-              scorer.vz = (dz / d) * 8.4;
-              scorer.x = clamp(scorer.x + scorer.vx * dt, -PITCH_HALF_X + 1.4, PITCH_HALF_X - 1.4);
-              scorer.z = clamp(scorer.z + scorer.vz * dt, -PITCH_HALF_Z + 1.4, PITCH_HALF_Z - 1.4);
-              scorer.yaw = Math.atan2(dx, dz);
-            } else {
-              scorer.vx = 0;
-              scorer.vz = 0;
-            }
-          } else {
-            scorer.vx = 0;
-            scorer.vz = 0;
-          }
+        const plan = sim.goalCelebrationPlan;
+        if (plan) {
+          updateCelebrationChoreography(plan, sim.players, sim.goalCelebrationTime, dt);
 
-          sim.goalHuggerIds.forEach((hid, idx) => {
-            const mate = sim.players.find((p) => p.id === hid);
-            if (!mate) return;
-            const ang = (idx - 1) * 0.95;
-            const hx = scorer.x + Math.cos(ang) * 1.35;
-            const hz = scorer.z + Math.sin(ang) * 1.35;
-            const dx = hx - mate.x;
-            const dz = hz - mate.z;
-            const d = Math.hypot(dx, dz);
-            if (d > 0.65) {
-              mate.vx = (dx / d) * 7.8;
-              mate.vz = (dz / d) * 7.8;
-              mate.x += mate.vx * dt;
-              mate.z += mate.vz * dt;
-              mate.yaw = Math.atan2(dx, dz);
-            } else {
-              mate.vx = 0;
-              mate.vz = 0;
-              mate.yaw = Math.atan2(scorer.x - mate.x, scorer.z - mate.z);
+          // Trigger cloth whip sound & Verlet jersey activation when Ronaldo pulls his shirt off
+          if (plan.isShirtOff && !plan.shirtOffTriggered && sim.goalCelebrationTime >= plan.shirtDropTime) {
+            plan.shirtOffTriggered = true;
+            const scorerRig = playerRigMap.get(plan.scorerId);
+            if (scorerRig) {
+              getRightHandWorldPos(scorerRig, _handWorldPos);
+              shirtCloth.activate(
+                _handWorldPos,
+                scorerRig.shirtColorHex ?? '#ffffff',
+                scorerRig.shirtTexture ?? null
+              );
             }
-          });
+            if (!plan.shirtWhipPlayed) {
+              plan.shirtWhipPlayed = true;
+              soundFx.playShirtWhip();
+            }
+          }
         }
 
         if (sim.phaseTimer <= 0) {
+          // Authentic yellow-card booking for rare shirt-removal celebration
+          if (plan?.bookingRecommended && plan.isShirtOff) {
+            const scorer = sim.players.find((p) => p.id === plan.scorerId);
+            if (scorer && scorer.yellowCount === 0) {
+              scorer.yellowCount = 1;
+              if (scorer.team === 'user') sim.stats.userYellowCards += 1;
+              else sim.stats.aiYellowCards += 1;
+              setStats({ ...sim.stats });
+            }
+          }
+          shirtCloth.deactivate();
+          stadiumHandle.clearGoalCelebration();
+          sim.goalCelebrationPlan = null;
+
           if (settings.slowMoReplayEnabled && sim.replayBuffer.length > 20) {
             sim.phase = 'GOAL_REPLAY';
-            sim.replayPlaybackIdx = Math.max(0, sim.replayBuffer.length - 92);
-            sim.replayTimer = 3.8;
+            sim.replayPlaybackIdx = Math.max(0, sim.replayBuffer.length - 96);
+            sim.replayTimer = 4.2;
             setPhase('GOAL_REPLAY');
           } else {
             setGoalScorerOverlay(null);
@@ -3703,6 +3735,10 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
       const bz = replayFrame ? replayFrame.ballZ : sim.ball.z;
       updateBallVisual(ballRig, bx, by, bz, sim.ball.vx, sim.ball.vz, isReplay ? dt * 0.35 : dt);
 
+      if (sim.phase !== 'GOAL_CELEBRATION') {
+        shirtCloth.deactivate();
+      }
+
       const elapsedIntro = sim.phase === 'INTRO' ? 8.0 - Math.max(0, sim.phaseTimer) : 0;
 
       sim.players.forEach((p, idx) => {
@@ -3718,15 +3754,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
         let pz = rp ? rp.z : p.z;
         let pyaw = rp ? rp.yaw : p.yaw;
         let pspeed = rp ? rp.speed : Math.hypot(p.vx, p.vz);
-        let overrideCeleb:
-          | 'siuuu'
-          | 'skyward'
-          | 'slide'
-          | 'hug'
-          | 'motivate'
-          | 'argue'
-          | 'handshake'
-          | null = null;
+        let overrideCeleb: CelebrationType | null = null;
 
         if (sim.phase === 'INTRO') {
           const teamPlayers = sim.players.filter((pl) => pl.team === p.team);
@@ -3768,22 +3796,34 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
         rig.root.position.set(px, 0, pz);
         rig.root.rotation.y = pyaw;
 
+        const celebPlan = sim.phase === 'GOAL_CELEBRATION' ? sim.goalCelebrationPlan : null;
+        const part = celebPlan ? celebPlan.participants.find((cp) => cp.playerId === p.id) : null;
         const isScorerCelebrating =
           (sim.phase === 'GOAL_CELEBRATION' || sim.phase === 'GOAL_REPLAY') &&
           p.id === sim.goalScorerId;
-        const isHuggerCelebrating =
-          sim.phase === 'GOAL_CELEBRATION' && sim.goalHuggerIds.includes(p.id);
 
         let overrideInteraction: PlayerInteraction | null = !replayFrame ? p.interaction : null;
-        if (isScorerCelebrating) {
-          overrideCeleb = sim.goalCelebrationType;
-        } else if (isHuggerCelebrating) {
-          overrideCeleb = 'hug';
-          if (sim.goalCelebrationTime > 0.9) {
+        let playerExpression: FacialExpression = 'neutral';
+        let isShirtless = false;
+
+        if (part && sim.phase === 'GOAL_CELEBRATION') {
+          overrideCeleb = part.reaction;
+          playerExpression = part.expression;
+          if (part.role === 'scorer' && celebPlan?.isShirtOff) {
+            isShirtless = sim.goalCelebrationTime >= celebPlan.shirtDropTime;
+            if (sim.goalCelebrationTime < celebPlan.shirtDropTime) {
+              playerExpression = 'intense';
+            }
+          }
+          if ((part.role === 'captain' || part.role === 'hugger') && sim.goalCelebrationTime > 1.25 && pspeed < 1.3) {
             overrideInteraction = p.phaseOffset % 2 < 1 ? 'high_five' : 'shoulder_pat';
           }
+        } else if (isScorerCelebrating && sim.phase === 'GOAL_REPLAY') {
+          overrideCeleb = sim.goalCelebrationType === 'siuuu_shirt' ? 'siuuu' : sim.goalCelebrationType;
+          playerExpression = p.profileId === 'messi' ? 'smile' : 'roar';
         } else if (sim.cutawayMode === 'REF_ARGUE' && p.id === sim.cutawayActorId) {
           overrideCeleb = 'argue';
+          playerExpression = 'intense';
         } else if (sim.cutawayMode === 'INJURY_CHECK' && p.profileId === selection.captainId) {
           overrideCeleb = 'motivate';
         }
@@ -3820,18 +3860,28 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
           diveDir: rp ? rp.diveDir : p.diveDir,
           celebration: overrideCeleb,
           celebrationTime: sim.goalCelebrationTime,
+          shirtless: isShirtless,
+          expression: playerExpression,
           interaction: overrideInteraction,
           interactionTime: elapsed,
           lookAtAngle: !replayFrame ? p.lookAtAngle : 0,
         });
 
-        // Turf spray burst on slide tackles, powerful strikes, and SIUUU landing stomp
+        // Update Verlet cloth physics jersey held in Ronaldo's right hand during rare shirt-off celebration
+        if (isShirtless && celebPlan?.isShirtOff && p.id === celebPlan.scorerId) {
+          getRightHandWorldPos(rig, _handWorldPos);
+          shirtCloth.update(dt, _handWorldPos, pyaw);
+        }
+
+        // Turf spray burst on slide tackles, powerful strikes, knee slides, and SIUUU landing stomp
         if (!replayFrame && !p.standingTackle && p.tackleTimer > 0.24 && sim.frameCounter % 2 === 0) {
           spawnTurfBurst(px, pz, -Math.sin(pyaw), -Math.cos(pyaw), 3, 0.75);
         } else if (!replayFrame && p.kickTimer > 0.29 && !p.lastKickWasPass && sim.frameCounter % 2 === 0) {
           spawnTurfBurst(px + Math.sin(pyaw) * 0.5, pz + Math.cos(pyaw) * 0.5, -Math.sin(pyaw), -Math.cos(pyaw), 5, 1.0);
-        } else if (isScorerCelebrating && sim.goalCelebrationType === 'siuuu' && Math.abs(sim.goalCelebrationTime - 1.35) < 0.035) {
-          spawnTurfBurst(px, pz, 0, 0, 12, 1.1);
+        } else if (isScorerCelebrating && sim.goalCelebrationType === 'siuuu' && Math.abs(sim.goalCelebrationTime - 1.38) < 0.035) {
+          spawnTurfBurst(px, pz, 0, 0, 14, 1.15);
+        } else if (isScorerCelebrating && sim.goalCelebrationType === 'slide' && sim.goalCelebrationTime > 0.95 && sim.goalCelebrationTime < 1.8 && sim.frameCounter % 2 === 0) {
+          spawnTurfBurst(px, pz, -Math.sin(pyaw), -Math.cos(pyaw), 4, 0.85);
         }
       });
 
@@ -3952,10 +4002,22 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
         const sx = scorer ? scorer.x : bx;
         const sz = scorer ? scorer.z : bz;
         const faceYaw = scorer ? scorer.yaw : 0;
-        const sweepAngle = faceYaw + (sim.goalCelebrationTime - 1.1) * 0.52;
-        _camTargetPos.set(sx + Math.sin(sweepAngle) * 3.1, 1.48, sz + Math.cos(sweepAngle) * 3.1);
-        _camTargetLook.set(sx, 1.32, sz);
-        targetFov = 27.5;
+        if (sim.goalCelebrationPlan) {
+          targetFov = computeCelebrationCamera(
+            sim.goalCelebrationPlan,
+            sx,
+            sz,
+            faceYaw,
+            sim.goalCelebrationTime,
+            _camTargetPos,
+            _camTargetLook
+          );
+        } else {
+          const sweepAngle = faceYaw + (sim.goalCelebrationTime - 1.1) * 0.52;
+          _camTargetPos.set(sx + Math.sin(sweepAngle) * 3.1, 1.48, sz + Math.cos(sweepAngle) * 3.1);
+          _camTargetLook.set(sx, 1.32, sz);
+          targetFov = 27.5;
+        }
       } else if (sim.phase === 'GOAL_REPLAY' && replayFrame) {
         const sideSign = sim.replayGoalTeam === 'user' ? 1 : -1;
         const spectacular =
@@ -4198,6 +4260,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
       });
       scene.remove(activeIndicator.group);
       activeIndicator.dispose();
+      shirtCloth.dispose();
       if (refRig) {
         scene.remove(refRig.root);
         refRig.dispose();

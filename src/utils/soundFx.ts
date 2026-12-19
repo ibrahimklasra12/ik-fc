@@ -429,7 +429,66 @@ class SoundEffects {
       osc.stop(now + 0.78);
     });
   }
+
+  playShirtWhip() {
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const len = Math.floor(ctx.sampleRate * 0.34);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const ch = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      const t = i / len;
+      ch[i] = (Math.random() * 2 - 1) * Math.sin(t * Math.PI) * (0.4 + 0.6 * t);
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(340, now);
+    filter.frequency.exponentialRampToValueAtTime(1180, now + 0.16);
+    filter.frequency.exponentialRampToValueAtTime(420, now + 0.32);
+    filter.Q.value = 1.6;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(this.v(0.11), now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.33);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    src.start(now);
+  }
+
+  playCelebrationSurge() {
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const len = Math.floor(ctx.sampleRate * 2.2);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const ch = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      const t = i / len;
+      const env = t < 0.25 ? t / 0.25 : 1 - (t - 0.25) * 0.55;
+      ch[i] = (Math.random() * 2 - 1) * env;
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'bandpass';
+    lp.frequency.setValueAtTime(620, now);
+    lp.frequency.linearRampToValueAtTime(980, now + 0.7);
+    lp.frequency.linearRampToValueAtTime(520, now + 2.1);
+    lp.Q.value = 0.7;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(this.v(0.001), now);
+    gain.gain.linearRampToValueAtTime(this.v(0.12), now + 0.45);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 2.15);
+    src.connect(lp);
+    lp.connect(gain);
+    gain.connect(ctx.destination);
+    src.start(now);
+  }
 }
 
 export const soundFx = new SoundEffects();
+
 

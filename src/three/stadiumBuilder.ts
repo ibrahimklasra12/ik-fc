@@ -14,6 +14,14 @@ export interface StadiumHandle {
   showSubBoard: (inNum: number, outNum: number) => void;
   triggerLinesmanFlag: (side: 'north' | 'south', duration?: number) => void;
   triggerMedicalStaff: (targetX: number, targetZ: number, duration?: number) => void;
+  triggerGoalCelebration: (
+    scoringTeam: 'user' | 'ai',
+    targetX: number,
+    targetZ: number,
+    duration: number,
+    isImportant: boolean
+  ) => void;
+  clearGoalCelebration: () => void;
   update: (
     dt: number,
     elapsed: number,
@@ -946,17 +954,24 @@ export function buildStadium3D(
 
   // Two Head Coaches standing & gesturing inside North technical areas
   const coaches = [
-    { ...buildSidelinePerson(-15.5, -(PITCH_HALF_Z + 2.4), coachSuitMat), baseX: -15.5 },
-    { ...buildSidelinePerson(15.5, -(PITCH_HALF_Z + 2.4), coachSuitMat), baseX: 15.5 },
+    { ...buildSidelinePerson(-15.5, -(PITCH_HALF_Z + 2.4), coachSuitMat), baseX: -15.5, baseZ: -(PITCH_HALF_Z + 2.4) },
+    { ...buildSidelinePerson(15.5, -(PITCH_HALF_Z + 2.4), coachSuitMat), baseX: 15.5, baseZ: -(PITCH_HALF_Z + 2.4) },
   ];
 
   // Four Warm-up Substitutes jogging & stretching near corner touchlines
   const warmSubs = [
-    { ...buildSidelinePerson(-38, -(PITCH_HALF_Z + 2.7), warmSubHomeMat), baseX: -38, phase: 0.4 },
-    { ...buildSidelinePerson(-34.2, -(PITCH_HALF_Z + 2.7), warmSubHomeMat), baseX: -34.2, phase: 1.9 },
-    { ...buildSidelinePerson(34.2, -(PITCH_HALF_Z + 2.7), warmSubAwayMat), baseX: 34.2, phase: 0.9 },
-    { ...buildSidelinePerson(38, -(PITCH_HALF_Z + 2.7), warmSubAwayMat), baseX: 38, phase: 2.5 },
+    { ...buildSidelinePerson(-38, -(PITCH_HALF_Z + 2.7), warmSubHomeMat), baseX: -38, baseZ: -(PITCH_HALF_Z + 2.7), team: 'user' as const, phase: 0.4 },
+    { ...buildSidelinePerson(-34.2, -(PITCH_HALF_Z + 2.7), warmSubHomeMat), baseX: -34.2, baseZ: -(PITCH_HALF_Z + 2.7), team: 'user' as const, phase: 1.9 },
+    { ...buildSidelinePerson(34.2, -(PITCH_HALF_Z + 2.7), warmSubAwayMat), baseX: 34.2, baseZ: -(PITCH_HALF_Z + 2.7), team: 'ai' as const, phase: 0.9 },
+    { ...buildSidelinePerson(38, -(PITCH_HALF_Z + 2.7), warmSubAwayMat), baseX: 38, baseZ: -(PITCH_HALF_Z + 2.7), team: 'ai' as const, phase: 2.5 },
   ];
+
+  // Goal celebration sideline state
+  let celebTimer = 0;
+  let celebScoringTeam: 'user' | 'ai' = 'user';
+  let celebTargetX = 0;
+  let celebTargetZ = -(PITCH_HALF_Z + 1.4);
+  let celebImportant = false;
 
   // Four Ball Boys stationed around pitch holding spare match balls
   const ballBoys = [
@@ -988,13 +1003,28 @@ export function buildStadium3D(
   let medicalTargetX = -4.0;
   let medicalTargetZ = -(PITCH_HALF_Z + 1.2);
 
-  // Seated Bench Substitutes inside both team dugouts
+  // Seated Bench Substitutes inside both team dugouts (can leap up & join big celebrations!)
+  const benchSubs: Array<{
+    root: THREE.Group;
+    leftArm: THREE.Object3D;
+    rightArm: THREE.Object3D;
+    leftLeg: THREE.Object3D;
+    rightLeg: THREE.Object3D;
+    homeX: number;
+    homeZ: number;
+    team: 'user' | 'ai';
+    slot: number;
+  }> = [];
   [-15.5, 15.5].forEach((dx, bIdx) => {
     const mat = bIdx === 0 ? warmSubHomeMat : warmSubAwayMat;
-    [-2.5, -0.8, 0.9, 2.6].forEach((offset) => {
-      const subSeated = buildSidelinePerson(dx + offset, northDugoutZ + 0.45, mat, true);
+    const team: 'user' | 'ai' = bIdx === 0 ? 'user' : 'ai';
+    [-2.5, -0.8, 0.9, 2.6].forEach((offset, slot) => {
+      const hx = dx + offset;
+      const hz = northDugoutZ + 0.45;
+      const subSeated = buildSidelinePerson(hx, hz, mat, true);
       subSeated.leftLeg.rotation.x = -Math.PI * 0.42;
       subSeated.rightLeg.rotation.x = -Math.PI * 0.42;
+      benchSubs.push({ ...subSeated, homeX: hx, homeZ: hz, team, slot });
     });
   });
 
@@ -1993,17 +2023,92 @@ export function buildStadium3D(
       bb.root.rotation.y = targetYaw;
     });
 
-    // Coaches pace & signal tactical instructions from technical box
+    if (celebTimer > 0) {
+      celebTimer = Math.max(0, celebTimer - dt);
+    }
+    const isCelebActive = celebTimer > 0;
+
+    // Coaches pace & react wildly from technical area during goal celebrations
     coaches.forEach((c, idx) => {
-      const pace = Math.sin(elapsed * 0.85 + idx * 1.7) * 1.6;
-      c.root.position.x = c.baseX + pace;
-      c.root.rotation.y = Math.atan2(focusX - c.root.position.x, 10) * 0.55;
-      c.rightArm.rotation.x = -0.55 + Math.sin(elapsed * (3.0 + crowdExcitement * 4.0) + idx) * 0.52;
-      c.leftArm.rotation.x = -0.2 + Math.cos(elapsed * 2.1 + idx) * 0.28;
+      const coachTeam: 'user' | 'ai' = idx === 0 ? 'user' : 'ai';
+      if (isCelebActive && coachTeam === celebScoringTeam) {
+        // Winning manager rushes toward the edge of technical area / touchline celebrating wildly!
+        const allowedMaxOffset = celebImportant ? 7.5 : 4.2;
+        const targetX = THREE.MathUtils.clamp(celebTargetX, c.baseX - allowedMaxOffset, c.baseX + allowedMaxOffset);
+        const targetZ = -(PITCH_HALF_Z + 1.05);
+        const dx = targetX - c.root.position.x;
+        const dz = targetZ - c.root.position.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist > 0.28) {
+          const spd = Math.min(5.2, dist * 3.0);
+          c.root.position.x += (dx / dist) * spd * dt;
+          c.root.position.z += (dz / dist) * spd * dt;
+          c.root.rotation.y = Math.atan2(dx, dz);
+          const stride = Math.sin(elapsed * 12.5 + idx) * 0.48;
+          c.leftLeg.rotation.x = stride;
+          c.rightLeg.rotation.x = -stride;
+        } else {
+          c.leftLeg.rotation.x = 0;
+          c.rightLeg.rotation.x = 0;
+          c.root.rotation.y = Math.atan2(celebTargetX - c.root.position.x, celebTargetZ - c.root.position.z + 4);
+        }
+        // Jumping fist-pumps & excited arm waves!
+        c.root.position.y = Math.abs(Math.sin(elapsed * 7.8 + idx)) * (celebImportant ? 0.24 : 0.14);
+        c.rightArm.rotation.x = -2.45 + Math.sin(elapsed * 11.5) * 0.35;
+        c.leftArm.rotation.x = -2.15 + Math.cos(elapsed * 10.2) * 0.32;
+      } else if (isCelebActive && coachTeam !== celebScoringTeam) {
+        // Opposing manager reacts with realistic frustration
+        c.root.position.y = 0;
+        c.root.position.x = THREE.MathUtils.damp(c.root.position.x, c.baseX, 4, dt);
+        c.root.position.z = THREE.MathUtils.damp(c.root.position.z, c.baseZ, 4, dt);
+        c.leftLeg.rotation.x = 0;
+        c.rightLeg.rotation.x = 0;
+        c.rightArm.rotation.x = -0.35;
+        c.leftArm.rotation.x = -0.35;
+        c.root.rotation.y = Math.sin(elapsed * 2.2) * 0.35;
+      } else {
+        c.root.position.y = 0;
+        const pace = Math.sin(elapsed * 0.85 + idx * 1.7) * 1.6;
+        c.root.position.x = THREE.MathUtils.damp(c.root.position.x, c.baseX + pace, 4, dt);
+        c.root.position.z = THREE.MathUtils.damp(c.root.position.z, c.baseZ, 4, dt);
+        c.leftLeg.rotation.x = 0;
+        c.rightLeg.rotation.x = 0;
+        c.root.rotation.y = Math.atan2(focusX - c.root.position.x, 10) * 0.55;
+        c.rightArm.rotation.x = -0.55 + Math.sin(elapsed * (3.0 + crowdExcitement * 4.0) + idx) * 0.52;
+        c.leftArm.rotation.x = -0.2 + Math.cos(elapsed * 2.1 + idx) * 0.28;
+      }
     });
 
-    // Warm-up substitutes jog & stretch along corner touchline
+    // Warm-up substitutes sprint down the touchline to join goal celebration!
     warmSubs.forEach((ws, idx) => {
+      if (isCelebActive && ws.team === celebScoringTeam) {
+        const destX = THREE.MathUtils.clamp(celebTargetX + (idx % 2 === 0 ? -2.2 : 2.2), -PITCH_HALF_X + 6, PITCH_HALF_X - 6);
+        const destZ = -(PITCH_HALF_Z + 1.15);
+        const dx = destX - ws.root.position.x;
+        const dz = destZ - ws.root.position.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist > 0.65) {
+          const spd = Math.min(7.4, dist * 3.4);
+          ws.root.position.x += (dx / dist) * spd * dt;
+          ws.root.position.z += (dz / dist) * spd * dt;
+          ws.root.rotation.y = Math.atan2(dx, dz);
+          const sprint = Math.sin(elapsed * 13.5 + ws.phase);
+          ws.leftLeg.rotation.x = sprint * 0.56;
+          ws.rightLeg.rotation.x = -sprint * 0.56;
+          ws.leftArm.rotation.x = -2.2 + sprint * 0.25;
+          ws.rightArm.rotation.x = -2.2 - sprint * 0.25;
+          ws.root.position.y = Math.abs(sprint) * 0.06;
+        } else {
+          ws.root.rotation.y = 0;
+          ws.leftLeg.rotation.x = 0;
+          ws.rightLeg.rotation.x = 0;
+          ws.root.position.y = Math.abs(Math.sin(elapsed * 7.2 + ws.phase)) * 0.28;
+          ws.leftArm.rotation.x = -2.55;
+          ws.rightArm.rotation.x = -2.55;
+        }
+        return;
+      }
+      ws.root.position.z = THREE.MathUtils.damp(ws.root.position.z, ws.baseZ, 4, dt);
       const jog = Math.sin(elapsed * 6.5 + ws.phase);
       const isStretch = Math.sin(elapsed * 0.55 + idx * 1.5) > 0.72;
       if (isStretch) {
@@ -2014,11 +2119,50 @@ export function buildStadium3D(
         ws.rightArm.rotation.x = -0.6;
       } else {
         ws.root.position.y = 0;
-        ws.root.position.x = ws.baseX + Math.sin(elapsed * 0.9 + ws.phase) * 1.8;
+        ws.root.position.x = THREE.MathUtils.damp(ws.root.position.x, ws.baseX + Math.sin(elapsed * 0.9 + ws.phase) * 1.8, 3.5, dt);
         ws.leftLeg.rotation.x = jog * 0.44;
         ws.rightLeg.rotation.x = -jog * 0.44;
         ws.leftArm.rotation.x = -jog * 0.4;
         ws.rightArm.rotation.x = jog * 0.4;
+      }
+    });
+
+    // Seated dugout substitutes jump up off the bench & sprint onto sideline on big goals!
+    benchSubs.forEach((bs) => {
+      if (isCelebActive && bs.team === celebScoringTeam) {
+        const leaveBench = celebImportant && bs.slot >= 2;
+        const targetX = leaveBench
+          ? THREE.MathUtils.clamp(celebTargetX + (bs.slot === 2 ? -1.4 : 1.4), bs.homeX - 9, bs.homeX + 9)
+          : bs.homeX;
+        const targetZ = leaveBench ? -(PITCH_HALF_Z + 1.35) : bs.homeZ + 1.3;
+        const dx = targetX - bs.root.position.x;
+        const dz = targetZ - bs.root.position.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist > 0.35) {
+          const spd = Math.min(6.4, dist * 3.8);
+          bs.root.position.x += (dx / dist) * spd * dt;
+          bs.root.position.z += (dz / dist) * spd * dt;
+          bs.root.rotation.y = Math.atan2(dx, dz);
+          const run = Math.sin(elapsed * 12 + bs.slot * 1.3) * 0.5;
+          bs.leftLeg.rotation.x = run;
+          bs.rightLeg.rotation.x = -run;
+        } else {
+          bs.leftLeg.rotation.x = 0;
+          bs.rightLeg.rotation.x = 0;
+          bs.root.rotation.y = 0;
+        }
+        bs.root.position.y = Math.abs(Math.sin(elapsed * 7.6 + bs.slot * 1.1)) * (leaveBench ? 0.3 : 0.22);
+        bs.leftArm.rotation.x = -2.45 + Math.sin(elapsed * 10 + bs.slot) * 0.28;
+        bs.rightArm.rotation.x = -2.45 - Math.sin(elapsed * 10 + bs.slot) * 0.28;
+      } else {
+        bs.root.position.x = THREE.MathUtils.damp(bs.root.position.x, bs.homeX, 4.5, dt);
+        bs.root.position.z = THREE.MathUtils.damp(bs.root.position.z, bs.homeZ, 4.5, dt);
+        bs.root.position.y = THREE.MathUtils.damp(bs.root.position.y, 0, 6, dt);
+        bs.root.rotation.y = 0;
+        bs.leftLeg.rotation.x = THREE.MathUtils.damp(bs.leftLeg.rotation.x, -Math.PI * 0.42, 6, dt);
+        bs.rightLeg.rotation.x = THREE.MathUtils.damp(bs.rightLeg.rotation.x, -Math.PI * 0.42, 6, dt);
+        bs.leftArm.rotation.x = THREE.MathUtils.damp(bs.leftArm.rotation.x, 0, 6, dt);
+        bs.rightArm.rotation.x = THREE.MathUtils.damp(bs.rightArm.rotation.x, 0, 6, dt);
       }
     });
 
@@ -2134,6 +2278,22 @@ export function buildStadium3D(
       medicalTargetX = THREE.MathUtils.clamp(targetX, -PITCH_HALF_X + 6, PITCH_HALF_X - 6);
       medicalTargetZ = targetZ < 0 ? -(PITCH_HALF_Z + 1.2) : -(PITCH_HALF_Z + 1.2);
       medicalTimer = duration;
+    },
+    triggerGoalCelebration: (
+      scoringTeam: 'user' | 'ai',
+      targetX: number,
+      targetZ: number,
+      duration: number,
+      isImportant: boolean
+    ) => {
+      celebScoringTeam = scoringTeam;
+      celebTargetX = targetX;
+      celebTargetZ = targetZ;
+      celebTimer = duration + 0.6;
+      celebImportant = isImportant;
+    },
+    clearGoalCelebration: () => {
+      celebTimer = 0;
     },
     update,
     dispose: () => {
