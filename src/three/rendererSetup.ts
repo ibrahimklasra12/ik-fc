@@ -161,14 +161,14 @@ export function createStadiumRenderer(
     ? qualityPreset
     : isMobileGpu
     ? 'medium'
-    : 'ultra';
+    : 'high';
 
   const getTargetDpr = (tier: GraphicsTier) => {
     const dpr = window.devicePixelRatio || 1;
     if (tier === 'software' || tier === 'low') return 1;
-    if (tier === 'medium') return Math.min(dpr, 1.25);
-    if (tier === 'high') return Math.min(dpr, 1.5);
-    return Math.min(dpr, 1.85);
+    if (tier === 'medium') return Math.min(dpr, 1.0);
+    if (tier === 'high') return Math.min(dpr, 1.25);
+    return Math.min(dpr, 1.5);
   };
 
   renderer.setSize(width, height);
@@ -177,8 +177,8 @@ export function createStadiumRenderer(
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure =
     weather === 'clear_day' ? 1.05 : weather === 'cloudy_day' ? 1.08 : weather === 'crisp_evening' ? 1.14 : 1.12;
-  renderer.shadowMap.enabled = !isSoftwareGl && currentTier !== 'low';
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.enabled = !isSoftwareGl && currentTier !== 'low' && currentTier !== 'software';
+  renderer.shadowMap.type = currentTier === 'ultra' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
 
   renderer.domElement.style.display = 'block';
   renderer.domElement.style.width = '100%';
@@ -195,12 +195,14 @@ export function createStadiumRenderer(
   let outputPass: OutputPass | null = null;
   let composerRt: THREE.WebGLRenderTarget | null = null;
 
-  if (!isSoftwareGl && camera && currentTier === 'ultra') {
+  // Enable post-processing bloom only when user explicitly selects Ultra on hardware WebGL
+  // (avoids expensive 4x MSAA HalfFloatType stalls on integrated/mobile/default GPUs).
+  if (!isSoftwareGl && camera && currentTier === 'ultra' && qualityPreset === 'ultra') {
     const dpr = renderer.getPixelRatio();
     const isWebGL2 = renderer.capabilities.isWebGL2;
     composerRt = new THREE.WebGLRenderTarget(Math.floor(width * dpr), Math.floor(height * dpr), {
       type: THREE.HalfFloatType,
-      samples: isWebGL2 ? 4 : 0,
+      samples: isWebGL2 ? 2 : 0,
     });
     composer = new EffectComposer(renderer, composerRt);
     composer.setPixelRatio(dpr);
@@ -210,7 +212,7 @@ export function createStadiumRenderer(
     composer.addPass(renderPass);
 
     bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(Math.floor(width * 0.5), Math.floor(height * 0.5)),
+      new THREE.Vector2(Math.max(160, Math.floor(width * 0.4)), Math.max(120, Math.floor(height * 0.4))),
       weather === 'clear_day' ? 0.14 : 0.22,
       0.42,
       0.94
@@ -232,33 +234,45 @@ export function createStadiumRenderer(
     const dpr = getTargetDpr(nextTier);
     renderer.setPixelRatio(dpr);
     renderer.setSize(currentWidth, currentHeight);
+    renderer.shadowMap.enabled = !isSoftwareGl && nextTier !== 'low' && nextTier !== 'software';
+    renderer.shadowMap.type = nextTier === 'ultra' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
     if (composer) {
       composer.setPixelRatio(dpr);
       composer.setSize(currentWidth, currentHeight);
     }
     if (bloomPass) {
       bloomPass.enabled = nextTier === 'ultra';
+      bloomPass.resolution.set(
+        Math.max(160, Math.floor(currentWidth * 0.4)),
+        Math.max(120, Math.floor(currentHeight * 0.4))
+      );
     }
   };
 
-  const reportFrameDt = (dt: number): GraphicsTier => {
-    if (currentTier === 'software' || currentTier === 'low' || currentTier === 'medium') return currentTier;
-    dtAccumulator += dt;
+  const reportFrameDt = (rawDt: number): GraphicsTier => {
+    if (currentTier === 'software' || currentTier === 'low') return currentTier;
+    // Ignore giant tab-switch spikes so we only adapt to real sustained rendering load
+    if (rawDt <= 0 || rawDt > 0.5) return currentTier;
+    dtAccumulator += rawDt;
     frameSamples += 1;
-    if (frameSamples >= 75) {
+    if (frameSamples >= 36) {
       const avgDt = dtAccumulator / frameSamples;
       dtAccumulator = 0;
       frameSamples = 0;
 
-      if (avgDt > 0.03) {
+      if (avgDt > 0.028) {
+        // Immediate step-down when running noticeably under ~35 FPS
+        slowWindows = 0;
+        if (currentTier === 'ultra') applyTierSettings('high');
+        else if (currentTier === 'high') applyTierSettings('medium');
+        else if (currentTier === 'medium') applyTierSettings('low');
+      } else if (avgDt > 0.022) {
         slowWindows += 1;
         if (slowWindows >= 2) {
           slowWindows = 0;
-          if (currentTier === 'ultra') {
-            applyTierSettings('high');
-          } else if (currentTier === 'high') {
-            applyTierSettings('medium');
-          }
+          if (currentTier === 'ultra') applyTierSettings('high');
+          else if (currentTier === 'high') applyTierSettings('medium');
+          else if (currentTier === 'medium') applyTierSettings('low');
         }
       } else {
         slowWindows = Math.max(0, slowWindows - 1);
@@ -286,7 +300,7 @@ export function createStadiumRenderer(
     if (composer) {
       composer.setSize(w, h);
       if (bloomPass) {
-        bloomPass.resolution.set(Math.max(160, Math.floor(w * 0.5)), Math.max(120, Math.floor(h * 0.5)));
+        bloomPass.resolution.set(Math.max(160, Math.floor(w * 0.4)), Math.max(120, Math.floor(h * 0.4)));
       }
     }
   };
@@ -317,7 +331,7 @@ export function afterSoftwareDraw(
 ) {
   const gl = renderer.getContext() as WebGL2RenderingContext;
   if (typeof gl.fenceSync !== 'function') {
-    registerTimer(window.setTimeout(cb, 80));
+    registerTimer(window.setTimeout(cb, 16));
     return;
   }
   const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
@@ -325,11 +339,11 @@ export function afterSoftwareDraw(
   const poll = () => {
     const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
     if (state === gl.UNSIGNALED) {
-      registerTimer(window.setTimeout(poll, 5));
+      registerTimer(window.setTimeout(poll, 4));
     } else {
       if (sync) gl.deleteSync(sync);
-      registerTimer(window.setTimeout(cb, 80));
+      registerTimer(window.setTimeout(cb, 16));
     }
   };
-  registerTimer(window.setTimeout(poll, 5));
+  registerTimer(window.setTimeout(poll, 4));
 }

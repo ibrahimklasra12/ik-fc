@@ -400,7 +400,8 @@ function createBodySkinTexture(
   playerId: string,
   maxAnisotropy: number
 ): THREE.CanvasTexture {
-  const size = 1024;
+  const isStar = playerId === 'ronaldo' || playerId === 'messi';
+  const size = isStar ? 1024 : 512;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
@@ -420,8 +421,11 @@ function createBodySkinTexture(
   }
   ctx.putImageData(imgData, 0, 0);
 
+  ctx.save();
+  ctx.scale(size / 1024, size / 1024);
+
   // Sclera, iris & lip detail layer
-  ctx.drawImage(assets.bodyDetailsImg, 0, 0, size, size);
+  ctx.drawImage(assets.bodyDetailsImg, 0, 0, 1024, 1024);
 
   // Subsurface skin warmth (rosy blood-flow tint on cheeks, nose tip, ears & palms/forearms)
   [
@@ -574,6 +578,8 @@ function createBodySkinTexture(
     ctx.globalAlpha = 1;
   }
 
+  ctx.restore();
+
   const tex = new THREE.CanvasTexture(canvas);
   tex.flipY = false;
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -590,11 +596,15 @@ function createKitShirtTexture(
   app: PlayerAppearance,
   maxAnisotropy: number
 ): THREE.CanvasTexture {
+  const isStar = app.playerId === 'ronaldo' || app.playerId === 'messi';
+  const texSize = isStar ? 1024 : 512;
   const size = 2048;
   const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
+  canvas.width = texSize;
+  canvas.height = texSize;
   const ctx = canvas.getContext('2d')!;
+  ctx.save();
+  ctx.scale(texSize / size, texSize / size);
 
   let base = '#FAFCFF';
   let stripe = '#EEF3FA';
@@ -798,6 +808,8 @@ function createKitShirtTexture(
     ctx.fillText('REF', 1450, 562);
   }
 
+  ctx.restore();
+
   const tex = new THREE.CanvasTexture(canvas);
   tex.flipY = false;
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -813,15 +825,16 @@ function createTintedFabricTexture(
   kind: 'shorts' | 'socks' | 'shoes',
   maxAnisotropy: number
 ): THREE.CanvasTexture {
+  const texSize = 512;
   const size = 1024;
   const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
+  canvas.width = texSize;
+  canvas.height = texSize;
   const ctx = canvas.getContext('2d')!;
 
   if (baseImg) {
-    ctx.drawImage(baseImg, 0, 0, size, size);
-    const imgData = ctx.getImageData(0, 0, size, size);
+    ctx.drawImage(baseImg, 0, 0, texSize, texSize);
+    const imgData = ctx.getImageData(0, 0, texSize, texSize);
     const c = new THREE.Color(tintHex);
     const d = imgData.data;
     const boost = kind === 'shoes' ? 1.4 : 1.2;
@@ -833,8 +846,11 @@ function createTintedFabricTexture(
     ctx.putImageData(imgData, 0, 0);
   } else {
     ctx.fillStyle = tintHex;
-    ctx.fillRect(0, 0, size, size);
+    ctx.fillRect(0, 0, texSize, texSize);
   }
+
+  ctx.save();
+  ctx.scale(texSize / size, texSize / size);
 
   if (kind === 'socks') {
     // Ribbed knit sock texture
@@ -882,6 +898,8 @@ function createTintedFabricTexture(
     }
   }
 
+  ctx.restore();
+
   const tex = new THREE.CanvasTexture(canvas);
   tex.flipY = false;
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -903,23 +921,20 @@ function buildHairCardLayer(
   const cardTex = getSharedHairCardTexture();
   const cardNorm = getSharedHairCardNormalTexture();
 
-  const cardMat = new THREE.MeshPhysicalMaterial({
+  const cardMat = new THREE.MeshStandardMaterial({
     color: baseHex,
     map: cardTex,
     normalMap: cardNorm,
-    normalScale: new THREE.Vector2(0.55, 0.55),
-    roughness: style === 'ronaldo_fade' ? 0.36 : 0.58,
+    normalScale: new THREE.Vector2(0.5, 0.5),
+    roughness: style === 'ronaldo_fade' ? 0.38 : 0.6,
     metalness: 0.06,
-    sheen: 0.45,
-    sheenColor: new THREE.Color(highlightHex),
-    clearcoat: style === 'ronaldo_fade' ? 0.32 : 0.06,
     alphaTest: 0.16,
     side: THREE.DoubleSide,
   });
   disposables.push(cardMat);
 
   const makeCurvedCard = (w: number, h: number, bend: number) => {
-    const geo = new THREE.PlaneGeometry(w, h, 4, 4);
+    const geo = new THREE.PlaneGeometry(w, h, 3, 3);
     const pos = geo.attributes.position;
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i);
@@ -949,7 +964,7 @@ function buildHairCardLayer(
       const m = new THREE.Mesh(c.g, cardMat);
       m.position.set(c.p[0], c.p[1], c.p[2]);
       m.rotation.set(c.r[0], c.r[1], c.r[2]);
-      m.castShadow = true;
+      m.castShadow = false;
       parentBone.add(m);
     });
   } else if (style === 'messi_swept') {
@@ -968,7 +983,7 @@ function buildHairCardLayer(
       const m = new THREE.Mesh(c.g, cardMat);
       m.position.set(c.p[0], c.p[1], c.p[2]);
       m.rotation.set(c.r[0], c.r[1], c.r[2]);
-      m.castShadow = true;
+      m.castShadow = false;
       parentBone.add(m);
     });
   } else if (style === 'curly_mane' || style === 'headband_long') {
@@ -983,7 +998,7 @@ function buildHairCardLayer(
       const m = new THREE.Mesh(lockGeo, cardMat);
       m.position.set(c.p[0], c.p[1], c.p[2]);
       m.rotation.set(c.r[0], c.r[1], c.r[2]);
-      m.castShadow = true;
+      m.castShadow = false;
       parentBone.add(m);
     });
 
@@ -1080,53 +1095,43 @@ export function createFootballerRig(
     maxAnisotropy
   );
 
-  // Calibrated Physical PBR Materials
-  const bodyMat = new THREE.MeshPhysicalMaterial({
+  // Calibrated fast PBR Materials (clearcoat reserved for boots to keep 60 FPS across 23 players)
+  const bodyMat = new THREE.MeshStandardMaterial({
     map: bodyTex,
     normalMap: skinNormalTex,
-    normalScale: new THREE.Vector2(0.28, 0.28),
-    roughness: 0.44,
+    normalScale: new THREE.Vector2(0.24, 0.24),
+    roughness: 0.48,
     metalness: 0.02,
-    sheen: 0.32,
-    sheenRoughness: 0.6,
-    sheenColor: new THREE.Color('#ffd4bc'),
-    clearcoat: 0.1,
-    clearcoatRoughness: 0.32,
-    envMapIntensity: 0.88,
+    envMapIntensity: 0.85,
   });
-  const shirtMat = new THREE.MeshPhysicalMaterial({
+  const shirtMat = new THREE.MeshStandardMaterial({
     map: shirtTex,
     normalMap: fabricNormalTex,
-    normalScale: new THREE.Vector2(0.42, 0.42),
-    roughness: 0.66,
+    normalScale: new THREE.Vector2(0.36, 0.36),
+    roughness: 0.68,
     metalness: 0.04,
-    sheen: 0.38,
-    sheenRoughness: 0.56,
-    sheenColor: new THREE.Color('#ffffff'),
     envMapIntensity: 0.78,
   });
-  const shortsMat = new THREE.MeshPhysicalMaterial({
+  const shortsMat = new THREE.MeshStandardMaterial({
     map: shortsTex,
     normalMap: fabricNormalTex,
-    normalScale: new THREE.Vector2(0.36, 0.36),
-    roughness: 0.72,
+    normalScale: new THREE.Vector2(0.3, 0.3),
+    roughness: 0.74,
     metalness: 0.03,
-    sheen: 0.25,
-    sheenRoughness: 0.65,
   });
   const socksMat = new THREE.MeshStandardMaterial({
     map: socksTex,
     normalMap: fabricNormalTex,
-    normalScale: new THREE.Vector2(0.32, 0.32),
-    roughness: 0.74,
+    normalScale: new THREE.Vector2(0.26, 0.26),
+    roughness: 0.76,
     metalness: 0.03,
   });
   const shoesMat = new THREE.MeshPhysicalMaterial({
     map: shoesTex,
     roughness: 0.18,
     metalness: 0.32,
-    clearcoat: 0.84,
-    clearcoatRoughness: 0.14,
+    clearcoat: 0.78,
+    clearcoatRoughness: 0.16,
   });
 
   disposables.push(bodyTex, shirtTex, shortsTex, socksTex, shoesTex, bodyMat, shirtMat, shortsMat, socksMat, shoesMat);
@@ -1174,8 +1179,9 @@ export function createFootballerRig(
 
     const mesh = obj as THREE.SkinnedMesh;
     if (!mesh.isMesh) return;
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
+    const isHairMesh = mesh.name.includes('Hair');
+    mesh.castShadow = !isHairMesh;
+    mesh.receiveShadow = false;
     mesh.frustumCulled = false;
 
     const origMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
@@ -1192,6 +1198,7 @@ export function createFootballerRig(
     } else if (mesh.name.includes('Shoes') || matName === 'Shoes_Material') {
       mesh.material = shoesMat;
     } else if (mesh.name.includes('Hair') || matName === 'Ch38_hair') {
+      mesh.castShadow = false;
       // Preserve Ch38_hair's native 8k-vertex sculpted strands and built-in Hair-Hair normalMap!
       const hairClone = (origMat as THREE.MeshStandardMaterial).clone();
       hairClone.color.set(trait.hairTint);

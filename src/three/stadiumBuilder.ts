@@ -203,14 +203,14 @@ function createPitchTextures(stadium: StadiumProfile, weather: WeatherMode): {
   addWearPatch(w - 165, h / 2, 105, 0.2);
   addWearPatch(w / 2, h / 2, 62, 0.12);
 
-  for (let i = 0; i < 82000; i++) {
+  for (let i = 0; i < 24000; i++) {
     const gx = Math.random() * w;
     const gy = Math.random() * h;
     ctx.fillStyle =
-      Math.random() > 0.45 ? 'rgba(232, 255, 206, 0.044)' : 'rgba(5, 26, 10, 0.055)';
+      Math.random() > 0.45 ? 'rgba(232, 255, 206, 0.048)' : 'rgba(5, 26, 10, 0.058)';
     ctx.fillRect(gx, gy, 2, Math.random() > 0.5 ? 3 : 2);
   }
-  for (let i = 0; i < 18000; i++) {
+  for (let i = 0; i < 6500; i++) {
     const gx = Math.random() * rw;
     const gy = Math.random() * rh;
     rCtx.fillStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.1)';
@@ -398,7 +398,7 @@ function createSpectatorTorsoGeometry(): THREE.BufferGeometry {
     new THREE.Vector2(0.08, 0.62), // Neck base
     new THREE.Vector2(0.01, 0.64),
   ];
-  const geo = new THREE.LatheGeometry(pts, 10);
+  const geo = new THREE.LatheGeometry(pts, 6);
   geo.scale(1.12, 1.0, 0.72); // Natural human torso aspect ratio (wider across shoulders than front-to-back)
   geo.computeVertexNormals();
   return geo;
@@ -409,7 +409,7 @@ function createCheeringArmsGeometry(): THREE.BufferGeometry {
   const positions: number[] = [];
   const normals: number[] = [];
   const addArm = (side: -1 | 1) => {
-    const arm = new THREE.CylinderGeometry(0.055, 0.068, 0.46, 6);
+    const arm = new THREE.CylinderGeometry(0.055, 0.068, 0.46, 5);
     arm.translate(0, 0.23, 0);
     arm.rotateZ(side * -0.52);
     arm.rotateX(0.22);
@@ -662,15 +662,20 @@ export function buildStadium3D(
   );
   keyLight.position.set(26, 58, 30);
   keyLight.castShadow = !isSoftwareGl && graphicsQuality !== 'low';
-  const shadowRes = isSoftwareGl || graphicsQuality === 'low' ? 512 : graphicsQuality === 'medium' ? 1024 : 2048;
+  const shadowRes =
+    isSoftwareGl || graphicsQuality === 'low'
+      ? 512
+      : graphicsQuality === 'ultra'
+      ? 2048
+      : 1024;
   keyLight.shadow.mapSize.width = shadowRes;
   keyLight.shadow.mapSize.height = shadowRes;
   keyLight.shadow.camera.near = 14;
   keyLight.shadow.camera.far = 155;
-  keyLight.shadow.camera.left = -36;
-  keyLight.shadow.camera.right = 36;
-  keyLight.shadow.camera.top = 30;
-  keyLight.shadow.camera.bottom = -30;
+  keyLight.shadow.camera.left = -34;
+  keyLight.shadow.camera.right = 34;
+  keyLight.shadow.camera.top = 28;
+  keyLight.shadow.camera.bottom = -28;
   keyLight.shadow.bias = -0.00035;
   keyLight.shadow.normalBias = 0.02;
   group.add(keyLight);
@@ -715,7 +720,7 @@ export function buildStadium3D(
   const grassUniforms = { uGrassTime: { value: 0 } };
   if (!isSoftwareGl && graphicsQuality !== 'low') {
     const tuftCount =
-      graphicsQuality === 'medium' ? 5400 : graphicsQuality === 'high' ? 11500 : 18500;
+      graphicsQuality === 'medium' ? 1600 : graphicsQuality === 'high' ? 3200 : graphicsQuality === 'ultra' ? 6000 : 2800;
     const tuftGeo = createGrassTuftGeometry();
     const tuftMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
@@ -1571,8 +1576,8 @@ export function buildStadium3D(
   const seatShellGeo = new THREE.BoxGeometry(0.56, 0.52, 0.42);
   const seatShellMat = new THREE.MeshStandardMaterial({ roughness: 0.55, metalness: 0.1 });
   const torsoGeo = createSpectatorTorsoGeometry();
-  const headGeo = new THREE.SphereGeometry(0.155, 10, 8);
-  const hairCapGeo = new THREE.SphereGeometry(0.162, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.58);
+  const headGeo = new THREE.SphereGeometry(0.155, 6, 5);
+  const hairCapGeo = new THREE.SphereGeometry(0.162, 6, 4, 0, Math.PI * 2, 0, Math.PI * 0.58);
   const armsGeo = createCheeringArmsGeometry();
   const scarfGeo = new THREE.BoxGeometry(0.86, 0.14, 0.08);
 

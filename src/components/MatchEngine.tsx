@@ -683,6 +683,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
     assistsByProfileId: {} as Record<string, number>,
     fullTimeReported: false,
     frameCounter: 0,
+    simTime: 0,
     footstepAccum: 0,
     skillCycleIdx: 0,
     setPiece: null as SetPieceState | null,
@@ -1977,6 +1978,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
 
       if (sim.phase === 'INTRO') {
         sim.phaseTimer -= dt;
+        sim.simTime += dt;
         const elapsedIntro = 8.0 - Math.max(0, sim.phaseTimer);
         const stage = elapsedIntro < 2.2 ? 1 : elapsedIntro < 4.2 ? 2 : elapsedIntro < 6.2 ? 3 : 4;
         if (sim.frameCounter % 8 === 0) {
@@ -2197,14 +2199,15 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
 
       // LIVE 3D SIMULATION
       sim.elapsedHalfSec += dt;
+      sim.simTime += dt;
       const baseHalfMin = sim.half === 2 ? 90 : 45;
       const computedMinute = clamp(
         Math.floor((sim.elapsedHalfSec / settings.halfDurationSeconds) * 45) + (sim.half === 2 ? 45 : 0),
         0,
         baseHalfMin
       );
-      if (sim.frameCounter % 10 === 0) {
-        setMatchMinute(computedMinute);
+      if (sim.frameCounter % 24 === 0) {
+        setMatchMinute((prev) => (prev === computedMinute ? prev : computedMinute));
         setStats({ ...sim.stats });
       }
 
@@ -2404,22 +2407,21 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
           }
         }
 
-        // Pair remaining defenders/midfielders to dangerous unmarked opponents
+        // Pair remaining defenders/midfielders to dangerous unmarked opponents (Set lookup avoids Array.from churn)
         const markingMap = new Map<string, SimPlayer>();
+        const markedOppIds = new Set<string>();
         const dangerousOpps = oppList
           .filter((o) => o.id !== sim.ball.ownerId)
           .sort(
             (a, b) =>
               distXZ(a.x, a.z, ownGoalX, 0) - distXZ(b.x, b.z, ownGoalX, 0)
           );
-        const freeMarkers = ownOutfield.filter(
-          (p) => p.id !== presserId && p.id !== coverId && p.id !== interceptorId
-        );
-        for (const marker of freeMarkers) {
+        for (const marker of ownOutfield) {
+          if (marker.id === presserId || marker.id === coverId || marker.id === interceptorId) continue;
           let chosenOpp: SimPlayer | null = null;
           let bestPairScore = Infinity;
           for (const opp of dangerousOpps) {
-            if (Array.from(markingMap.values()).some((m) => m.id === opp.id)) continue;
+            if (markedOppIds.has(opp.id)) continue;
             // Only mark opponents advancing into danger or midfield zone
             if ((opp.x - ownGoalX) * attackSign > 72) continue;
             const pairD = distXZ(marker.x, marker.z, opp.x, opp.z);
@@ -2430,6 +2432,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
           }
           if (chosenOpp && bestPairScore < 28) {
             markingMap.set(marker.id, chosenOpp);
+            markedOppIds.add(chosenOpp.id);
           }
         }
 
@@ -2472,16 +2475,18 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
         if (p.stunTimer > 0) {
           p.x = clamp(p.x + p.vx * dt, -PITCH_HALF_X + 0.65, PITCH_HALF_X - 0.65);
           p.z = clamp(p.z + p.vz * dt, -PITCH_HALF_Z + 0.65, PITCH_HALF_Z - 0.65);
-          p.vx *= 0.88;
-          p.vz *= 0.88;
+          const stunDamp = Math.pow(0.88, dt * 60);
+          p.vx *= stunDamp;
+          p.vz *= stunDamp;
           continue;
         }
 
         if (p.tackleTimer > 0) {
           p.x = clamp(p.x + p.vx * dt, -PITCH_HALF_X + 0.65, PITCH_HALF_X - 0.65);
           p.z = clamp(p.z + p.vz * dt, -PITCH_HALF_Z + 0.65, PITCH_HALF_Z - 0.65);
-          p.vx *= 0.92;
-          p.vz *= 0.92;
+          const tackleDamp = Math.pow(0.92, dt * 60);
+          p.vx *= tackleDamp;
+          p.vz *= tackleDamp;
           continue;
         }
 
@@ -2511,9 +2516,9 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
                 )
               : undefined;
           if (closeOpp && inMag > 0.15) {
-            p.feintLean = Math.sin(sim.frameCounter * 0.18 + p.phaseOffset) * (isMessi ? 0.72 : 0.58);
+            p.feintLean = Math.sin(sim.simTime * 10.8 + p.phaseOffset) * (isMessi ? 0.72 : 0.58);
           } else {
-            p.feintLean *= 0.85;
+            p.feintLean *= Math.pow(0.85, dt * 60);
           }
 
           const spd = baseSpeed * sprintBoost * skillBoost;
@@ -2612,7 +2617,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
               p.vx = drib.dx * settleSpd;
               p.vz = drib.dz * settleSpd;
               p.targetYaw = Math.atan2(p.vx, p.vz);
-              p.lookAtAngle = Math.sin(sim.frameCounter * 0.12 + p.phaseOffset) * 0.32;
+              p.lookAtAngle = Math.sin(sim.simTime * 7.2 + p.phaseOffset) * 0.32;
 
               // Only emergency finish or immediate danger clearance happens before settling completes
               if (distToGoal < 10.5) {
@@ -2638,7 +2643,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
               p.targetYaw = Math.atan2(p.vx, p.vz);
               p.lookAtAngle =
                 p.decisionWaitTimer > 0.18
-                  ? Math.sin(sim.frameCounter * 0.09 + p.phaseOffset) * 0.28
+                  ? Math.sin(sim.simTime * 5.4 + p.phaseOffset) * 0.28
                   : 0;
 
               if (drib.pressured && p.skillTimer <= 0 && p.stamina > 24 && p.dri >= 84 && Math.random() < 0.025) {
@@ -2677,8 +2682,9 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
               }
             }
           } else if (p.wrongFootTimer > 0) {
-            p.vx *= 0.85;
-            p.vz *= 0.85;
+            const wfDamp = Math.pow(0.85, dt * 60);
+            p.vx *= wfDamp;
+            p.vz *= wfDamp;
           } else if (!teamPossessing && p.id === tactics.interceptorId) {
             // 2. Intercept loose pass along trajectory
             const tx = clamp(sim.ball.x + sim.ball.vx * 0.35, -PITCH_HALF_X + 2, PITCH_HALF_X - 2);
@@ -2942,7 +2948,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
           const isMessiOwner = owner.profileId === 'messi';
           const isRonaldoOwner = owner.profileId === 'ronaldo';
           const strideFreq = isMessiOwner ? 0.36 : 0.28;
-          const stridePhase = sim.frameCounter * strideFreq + owner.phaseOffset;
+          const stridePhase = sim.simTime * (strideFreq * 60) + owner.phaseOffset;
           const strideTap =
             ownerSpd > 0.45
               ? Math.abs(Math.sin(stridePhase)) * (isMessiOwner ? 0.14 : isRonaldoOwner ? 0.26 : 0.21)
@@ -3204,7 +3210,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
               b.vz += perpZ * b.curveSpin * dt;
             }
             if (b.knuckleDip > 0.5) {
-              const swerve = Math.sin(sim.frameCounter * 0.32) * 3.8;
+              const swerve = Math.sin(sim.simTime * 19.2) * 3.8;
               b.vx += perpX * swerve * dt;
               b.vz += perpZ * swerve * dt;
             }
@@ -3829,10 +3835,12 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
         }
       });
 
-      // Step 3D Turf Kickup Particles
+      // Step 3D Turf Kickup Particles (skip GPU upload when idle)
+      let anyTurfActive = false;
       for (let i = 0; i < TURF_POOL; i++) {
         const pt = turfParticles[i];
         if (pt.life > 0) {
+          anyTurfActive = true;
           pt.life -= dt;
           pt.vy -= 14 * dt;
           pt.x += pt.vx * dt;
@@ -3843,14 +3851,20 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
           turfDummy.rotation.set(pt.rot, pt.rot * 0.7, 0);
           const sc = clamp(pt.life * 2.2, 0.1, 1.0);
           turfDummy.scale.setScalar(sc);
-        } else {
+          turfDummy.updateMatrix();
+          turfInst.setMatrixAt(i, turfDummy.matrix);
+        } else if (pt.y > -5) {
+          anyTurfActive = true;
+          pt.y = -10;
           turfDummy.position.set(0, -10, 0);
           turfDummy.scale.setScalar(0.001);
+          turfDummy.updateMatrix();
+          turfInst.setMatrixAt(i, turfDummy.matrix);
         }
-        turfDummy.updateMatrix();
-        turfInst.setMatrixAt(i, turfDummy.matrix);
       }
-      turfInst.instanceMatrix.needsUpdate = true;
+      if (anyTurfActive) {
+        turfInst.instanceMatrix.needsUpdate = true;
+      }
 
       // Update smooth Active Player Indicator (RED pressing/defending, YELLOW active possession)
       const activeP = sim.players.find((p) => p.id === sim.activeUserId && !p.sentOff);
@@ -4106,16 +4120,48 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
 
     let frameId = 0;
     const timers: number[] = [];
-    const clock = new THREE.Clock();
+    const FIXED_DT = 1 / 60;
+    const MAX_FRAME_DT = 0.2;
+    const MAX_SUBSTEPS = 12;
+    let lastNow = performance.now();
+    let accumulator = 0;
+    let visualElapsed = 0;
+
+    const handleVisibilityChange = () => {
+      if (!document.hidden) {
+        lastNow = performance.now();
+        accumulator = 0;
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     const tick = () => {
-      const dt = Math.min(0.05, clock.getDelta());
-      const elapsed = clock.elapsedTime;
+      if (disposed) return;
+      const now = performance.now();
+      const rawDt = Math.max(0, (now - lastNow) * 0.001);
+      lastNow = now;
+
       if (!isSoftwareGl) {
-        reportFrameDt(dt);
+        reportFrameDt(rawDt);
       }
-      stepSimulation(dt);
-      syncVisualsAndCamera(dt, elapsed);
+
+      const clampedDt = Math.min(rawDt, MAX_FRAME_DT);
+      accumulator += clampedDt;
+      visualElapsed += clampedDt;
+
+      // Fixed-timestep simulation: guarantees exact 1.0x real-time match speed across 15/30/60/120/144 Hz
+      let steps = 0;
+      while (accumulator >= FIXED_DT && steps < MAX_SUBSTEPS) {
+        stepSimulation(FIXED_DT);
+        accumulator -= FIXED_DT;
+        steps += 1;
+      }
+      if (steps >= MAX_SUBSTEPS) {
+        accumulator = 0;
+      }
+
+      const syncDt = Math.max(0.001, clampedDt);
+      syncVisualsAndCamera(syncDt, visualElapsed);
       renderFrame(scene, camera);
 
       if (isSoftwareGl) {
@@ -4136,6 +4182,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
       disposed = true;
       cancelAnimationFrame(frameId);
       timers.forEach((t) => clearTimeout(t));
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       if (resizeTimeoutId !== null) window.clearTimeout(resizeTimeoutId);
       resizeObserver?.disconnect();
       window.removeEventListener('resize', handleResize);
