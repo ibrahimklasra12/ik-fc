@@ -141,10 +141,271 @@ interface AppearanceTrait {
 
 // Shared micro-normal, strand-card, and contact-shadow textures
 let sharedSkinNormalTex: THREE.DataTexture | null = null;
+let sharedRonaldoSkinNormalTex: THREE.DataTexture | null = null;
+let sharedMessiSkinNormalTex: THREE.DataTexture | null = null;
 let sharedFabricNormalTex: THREE.DataTexture | null = null;
 let sharedHairCardTex: THREE.CanvasTexture | null = null;
 let sharedHairCardNormalTex: THREE.DataTexture | null = null;
 let sharedContactShadowTex: THREE.CanvasTexture | null = null;
+
+function createSeededRng(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Dedicated UV-space micro-pore + subtle facial contour + beard-follicle normal map for Ronaldo & Messi.
+ * Runs non-tiled (repeat 1x1) so beard follicles and forehead pores stay strictly on their real UV landmarks.
+ */
+function getStarSkinNormalTexture(playerId: 'ronaldo' | 'messi'): THREE.DataTexture {
+  if (playerId === 'ronaldo' && sharedRonaldoSkinNormalTex) return sharedRonaldoSkinNormalTex;
+  if (playerId === 'messi' && sharedMessiSkinNormalTex) return sharedMessiSkinNormalTex;
+
+  const size = 512;
+  const data = new Uint8Array(size * size * 4);
+  const rng = createSeededRng(playerId === 'ronaldo' ? 7007 : 1010);
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const idx = (y * size + x) * 4;
+      // Coordinates mapped to 1024px UV layout
+      const ux = x * 2;
+      const uy = y * 2;
+
+      let nx = (Math.sin(x * 1.45 + y * 0.92) * 0.35 + (rng() - 0.5) * 0.65) * 9;
+      let ny = (Math.cos(y * 1.38 - x * 0.74) * 0.35 + (rng() - 0.5) * 0.65) * 9;
+
+      // Stronger sebaceous pore relief on nose, cheeks, forehead (real face UV centered at cy=579)
+      const onFace = ux > 110 && ux < 470 && uy > 360 && uy < 795;
+      if (onFace) {
+        const poreFreq = Math.sin(x * 2.1) * Math.cos(y * 2.1);
+        const onNose = ux > 235 && ux < 318 && Math.abs(uy - 579) < 48;
+        const onCheeks = ux > 250 && ux < 345 && Math.abs(uy - 579) > 48 && Math.abs(uy - 579) < 160;
+        const poreGain = onNose ? 2.1 : onCheeks ? 1.55 : 1.15;
+        nx += poreFreq * 6.5 * poreGain;
+        ny += Math.cos(x * 1.9 - y * 2.2) * 5.8 * poreGain;
+
+        if (playerId === 'ronaldo') {
+          // Subtle horizontal forehead expression creases & defined jaw stubble texture
+          if (ux > 125 && ux < 176 && Math.abs(uy - 579) < 115) {
+            ny += Math.sin(ux * 0.42) * 10;
+          }
+          if (ux > 365 && ux < 472 && Math.abs(uy - 579) < 185) {
+            nx += (rng() - 0.5) * 18;
+            ny += (rng() - 0.5) * 18;
+          }
+        } else {
+          // Messi full closely-trimmed 3D beard-follicle relief along jaw, chin, cheeks & mustache
+          const inBeardJaw =
+            ux > 366 &&
+            ux < 478 &&
+            Math.abs(uy - 579) < 192 - Math.max(0, ux - 425) * 0.85;
+          const inBeardCheek =
+            ux > 318 &&
+            ux <= 372 &&
+            Math.abs(uy - 579) > 64 &&
+            Math.abs(uy - 579) < 198;
+          const inMustache = ux > 316 && ux < 336 && Math.abs(uy - 579) < 58;
+          if (inBeardJaw || inBeardCheek || inMustache) {
+            const strand = Math.sin(uy * 0.85 + Math.sin(ux * 0.16) * 2.0);
+            nx += strand * 22 + (rng() - 0.5) * 20;
+            ny += (rng() - 0.5) * 24;
+          }
+        }
+      }
+
+      data[idx] = Math.max(0, Math.min(255, Math.round(128 + nx)));
+      data[idx + 1] = Math.max(0, Math.min(255, Math.round(128 + ny)));
+      data[idx + 2] = 242;
+      data[idx + 3] = 255;
+    }
+  }
+
+  const tex = new THREE.DataTexture(data, size, size);
+  tex.flipY = false;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.needsUpdate = true;
+
+  if (playerId === 'ronaldo') sharedRonaldoSkinNormalTex = tex;
+  else sharedMessiSkinNormalTex = tex;
+  return tex;
+}
+
+/**
+ * Performs real 3D anatomical vertex sculpting on cloned Ch38_Body BufferGeometry
+ * exclusively for Cristiano Ronaldo (Image 1) and Lionel Messi (Image 2).
+ * Protects spherical eyeball and hand UV islands (u > 0.48) and fades cleanly above the collar seam.
+ */
+function sculptStarBodyGeometry(geo: THREE.BufferGeometry, playerId: 'ronaldo' | 'messi') {
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const uv = geo.attributes.uv as THREE.BufferAttribute | undefined;
+  const smooth = (edge0: number, edge1: number, x: number) => {
+    const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+    return t * t * (3 - 2 * t);
+  };
+  const gauss = (v: number, c: number, s: number) => {
+    const d = (v - c) / s;
+    return Math.exp(-d * d);
+  };
+
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i);
+    let y = pos.getY(i);
+    let z = pos.getZ(i);
+    const ax = Math.abs(x);
+    const sgnX = x >= 0 ? 1 : -1;
+
+    // Protect eyeball and hand UV islands so spheres remain perfectly round
+    const u = uv ? uv.getX(i) : 0;
+    const isHeadZone = y > 1.44 && ax < 0.14 && u < 0.48;
+
+    if (playerId === 'ronaldo') {
+      if (isHeadZone) {
+        const collarFade = smooth(1.445, 1.495, y);
+        const frontMask = smooth(-0.015, 0.045, z);
+
+        // Chiseled square angular jawline (gonial width + crisp chin forward projection)
+        const jawW = gauss(y, 1.545, 0.028) * smooth(0.025, 0.058, ax) * smooth(-0.01, 0.04, z);
+        x += sgnX * jawW * 0.0052 * collarFade;
+        z += gauss(y, 1.532, 0.022) * gauss(ax, 0.0, 0.032) * frontMask * 0.0046 * collarFade;
+
+        // Prominent sculpted high cheekbones + subtle cheek hollow underneath
+        const cheekHigh = gauss(y, 1.616, 0.02) * gauss(ax, 0.053, 0.018) * frontMask;
+        x += sgnX * cheekHigh * 0.0034;
+        z += cheekHigh * 0.0042;
+        const cheekHollow = gauss(y, 1.578, 0.017) * gauss(ax, 0.052, 0.016) * frontMask;
+        x -= sgnX * cheekHollow * 0.0024;
+        z -= cheekHollow * 0.0018;
+
+        // Strong defined athletic brow ridge (matches Image 1 deep-set focused gaze)
+        const brow = gauss(y, 1.662, 0.016) * smooth(0.068, 0.015, ax) * smooth(0.055, 0.095, z);
+        z += brow * 0.0044;
+
+        // Straight strong nose bridge refinement
+        const noseBridge = gauss(y, 1.628, 0.024) * gauss(ax, 0.0, 0.014) * smooth(0.088, 0.115, z);
+        z += noseBridge * 0.0034;
+        x += sgnX * gauss(y, 1.602, 0.014) * gauss(ax, 0.013, 0.009) * smooth(0.085, 0.112, z) * 0.0018;
+
+        // Athletic neck definition
+        const neck = gauss(y, 1.495, 0.025) * smooth(0.08, 0.035, ax) * collarFade;
+        x += sgnX * neck * 0.0026;
+      }
+
+      // Slightly stronger athletic forearms/upper arms silhouette
+      if (ax > 0.28 && y > 1.1 && y < 1.46) {
+        const armBoost = gauss(y, 1.32, 0.12) * smooth(0.28, 0.36, ax);
+        y += armBoost * 0.003;
+        z += (z >= 0 ? 1 : -1) * armBoost * 0.0042;
+      }
+    } else {
+      // Lionel Messi (Image 2): longer oval-tapered jaw, subtle 3D beard contour, prominent ears, refined nose
+      if (isHeadZone) {
+        const collarFade = smooth(1.445, 1.495, y);
+        const frontMask = smooth(-0.01, 0.04, z);
+
+        // Slightly longer rounded-oval chin & softer tapered jawline
+        const chinLen = gauss(y, 1.522, 0.024) * gauss(ax, 0.0, 0.035) * frontMask;
+        y -= chinLen * 0.0045 * collarFade;
+        z += chinLen * 0.0028 * collarFade;
+
+        // Real 3D closely-trimmed beard volume along jaw, lower cheeks & chin (catches real floodlight grazing!)
+        const beardZone =
+          gauss(y, 1.545, 0.032) * smooth(0.012, 0.052, z) * smooth(0.082, 0.02, ax) * collarFade;
+        z += beardZone * 0.0036;
+        x += sgnX * beardZone * 0.0028;
+
+        // Iconic slightly more prominent authentic ears matching Image 2
+        const earMask =
+          gauss(y, 1.622, 0.034) * smooth(0.068, 0.086, ax) * gauss(z, 0.004, 0.036);
+        x += sgnX * earMask * 0.0052;
+
+        // Refined slightly longer nose bridge & rounded tip matching Image 2
+        const noseTip = gauss(y, 1.606, 0.018) * gauss(ax, 0.0, 0.015) * smooth(0.088, 0.118, z);
+        z += noseTip * 0.0046;
+        y -= noseTip * 0.0028;
+
+        // Subtle softer brow & temple fullness
+        const temple = gauss(y, 1.675, 0.022) * gauss(ax, 0.046, 0.02) * frontMask;
+        z += temple * 0.0018;
+      }
+    }
+
+    pos.setXYZ(i, x, y, z);
+  }
+
+  pos.needsUpdate = true;
+  geo.computeVertexNormals();
+  geo.computeBoundingSphere();
+}
+
+/**
+ * Sculpts the 8k-vertex Ch38_hair mesh in real 3D to match Ronaldo's tight high-fade crest (Image 1)
+ * and Messi's neatly swept-back chestnut crown with exposed forehead (Image 2).
+ */
+function sculptStarHairGeometry(geo: THREE.BufferGeometry, playerId: 'ronaldo' | 'messi') {
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const smooth = (edge0: number, edge1: number, x: number) => {
+    const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+    return t * t * (3 - 2 * t);
+  };
+  const gauss = (v: number, c: number, s: number) => {
+    const d = (v - c) / s;
+    return Math.exp(-d * d);
+  };
+
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i);
+    let y = pos.getY(i);
+    let z = pos.getZ(i);
+    const ax = Math.abs(x);
+    const sgnX = x >= 0 ? 1 : -1;
+
+    if (playerId === 'ronaldo') {
+      // Razor-tight high-fade sides hugging temples cleanly
+      const sideFade = smooth(0.052, 0.088, ax) * smooth(1.72, 1.61, y);
+      x -= sgnX * sideFade * 0.011;
+      z -= sideFade * 0.003;
+
+      // Sculpted upward-and-left textured pompadour crest matching Image 1
+      const crownLift = smooth(1.695, 1.755, y) * smooth(0.08, 0.01, ax);
+      const frontPeak = smooth(-0.02, 0.085, z);
+      y += crownLift * (0.006 + frontPeak * 0.011);
+      x += crownLift * frontPeak * 0.0055; // subtle sweep parting from his right to left
+      z += crownLift * frontPeak * 0.004;
+
+      // Crisp clean nape taper at back
+      const nape = smooth(-0.035, -0.095, z) * smooth(1.69, 1.59, y);
+      z += nape * 0.008;
+    } else {
+      // Messi (Image 2): fuller neatly combed-back chestnut crown with soft tapered sides revealing ears
+      const sideTaper = smooth(0.064, 0.095, ax) * smooth(1.71, 1.60, y);
+      x -= sgnX * sideTaper * 0.006;
+
+      // Swept-back forehead hairline exposing Messi's distinct forehead
+      const hairline = gauss(y, 1.72, 0.032) * smooth(0.03, 0.095, z);
+      z -= hairline * 0.008;
+      y += hairline * 0.006;
+
+      // Gentle fuller crown wave swept slightly back-and-left
+      const crown = smooth(1.69, 1.76, y);
+      y += crown * 0.0085;
+      z -= crown * 0.0055;
+      x -= crown * 0.0035;
+    }
+
+    pos.setXYZ(i, x, y, z);
+  }
+
+  pos.needsUpdate = true;
+  geo.computeBoundingSphere();
+}
 
 function getSharedSkinNormalTexture(): THREE.DataTexture {
   if (sharedSkinNormalTex) return sharedSkinNormalTex;
@@ -276,22 +537,22 @@ function getAppearanceTrait(playerId: string): AppearanceTrait {
   switch (playerId) {
     case 'ronaldo':
       return {
-        skin: '#d99668',
-        hairTint: '#3e2d23',
-        hairCardBase: '#1b120d',
-        hairCardHighlight: '#4a3629',
+        skin: '#d59365', // Authentic sun-tanned Iberian olive tone (Image 1)
+        hairTint: '#1f1814', // Crisp dark black-brown short fade (Image 1)
+        hairCardBase: '#120e0c',
+        hairCardHighlight: '#362a23',
         hairStyle: 'ronaldo_fade',
-        facialHair: 'none',
+        facialHair: 'stubble',
         heightScale: 1.19,
         buildScale: 1.18,
         wristTape: true,
       };
     case 'messi':
       return {
-        skin: '#eab993',
-        hairTint: '#594233',
-        hairCardBase: '#2b1d14',
-        hairCardHighlight: '#5e4332',
+        skin: '#e6b492', // Fair-warm Mediterranean rosy-olive tone (Image 2)
+        hairTint: '#3f2c20', // Rich dark chestnut-brown (Image 2)
+        hairCardBase: '#281b12',
+        hairCardHighlight: '#6b432a',
         hairStyle: 'messi_swept',
         facialHair: 'messi_beard',
         heightScale: 1.05,
@@ -387,12 +648,13 @@ function getAppearanceTrait(playerId: string): AppearanceTrait {
 }
 
 /**
- * Generates a high-resolution 1024x1024 anatomical skin & likeness texture mapped accurately to Ch38_Body UV layout.
- * Note: Face UV in body-bw.png is rotated 90 deg CCW:
- *   Forehead: x ~ 90..180 | Eyebrows: x ~ 190..216 | Eyes: x ~ 225..266
- *   Nose bridge: x ~ 230..312 | Upper lip (mustache): x ~ 320..340 | Lips: x ~ 344..368
- *   Chin/Jawline: x ~ 372..465 | Centerline: y = 512 | Ears: y ~ 275 & y ~ 745
- *   Separate Eyeball UV islands: (569, 194) and (802, 392)
+ * Generates a high-resolution anatomical skin & likeness texture mapped pixel-accurately to Ch38_Body UV atlas.
+ * Verified pixel landmarks on 1024x1024 rotated face UV (centerline y = 579):
+ *   Forehead: x ~ 95..185 | Eyebrows: brow_L (199,520), brow_R (199,642)
+ *   Eyes: eye_L (235,511), eye_R (235,648) | Nostrils: (301,564), (300,595)
+ *   Lips/Mouth: x ~ 334..364, y ~ 534..622 (center cy = 578)
+ *   Chin/Jawline: x ~ 368..482 | Ears: (309,325) & (318,827)
+ *   Separate Eyeball UV islands: eyeball_1 (579,191 r=73), eyeball_2 (819,427 r=71)
  */
 function createBodySkinTexture(
   assets: LoadedPlayerAssets,
@@ -400,19 +662,22 @@ function createBodySkinTexture(
   playerId: string,
   maxAnisotropy: number
 ): THREE.CanvasTexture {
-  const isStar = playerId === 'ronaldo' || playerId === 'messi';
+  const isRonaldo = playerId === 'ronaldo';
+  const isMessi = playerId === 'messi';
+  const isStar = isRonaldo || isMessi;
   const size = isStar ? 1024 : 512;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
+  const rng = createSeededRng(isRonaldo ? 7771 : isMessi ? 10101 : playerId.length * 913 + 37);
 
   ctx.drawImage(assets.bodyBwImg, 0, 0, size, size);
   const imgData = ctx.getImageData(0, 0, size, size);
   const c = new THREE.Color(trait.skin);
-  const mr = c.r * 1.15;
-  const mg = c.g * 1.07;
-  const mb = c.b * 1.01;
+  const mr = c.r * (isRonaldo ? 1.18 : isMessi ? 1.16 : 1.15);
+  const mg = c.g * (isRonaldo ? 1.08 : isMessi ? 1.09 : 1.07);
+  const mb = c.b * (isRonaldo ? 1.01 : isMessi ? 1.04 : 1.01);
   const d = imgData.data;
   for (let i = 0; i < d.length; i += 4) {
     d[i] = Math.min(255, d[i] * mr);
@@ -424,158 +689,452 @@ function createBodySkinTexture(
   ctx.save();
   ctx.scale(size / 1024, size / 1024);
 
-  // Sclera, iris & lip detail layer
+  // Base eye/lip detail layer
   ctx.drawImage(assets.bodyDetailsImg, 0, 0, 1024, 1024);
 
-  // Subsurface skin warmth (rosy blood-flow tint on cheeks, nose tip, ears & palms/forearms)
-  [
-    [306, 422, 54, 'rgba(205, 86, 68, 0.16)'], // left cheek blush
-    [306, 602, 54, 'rgba(205, 86, 68, 0.16)'], // right cheek blush
-    [304, 512, 34, 'rgba(220, 108, 86, 0.15)'], // nose tip warmth
-    [282, 275, 42, 'rgba(200, 74, 58, 0.2)'], // left ear SSS
-    [742, 275, 42, 'rgba(200, 74, 58, 0.2)'], // right ear SSS
-  ].forEach(([cx, cy, r, col]) => {
-    const g = ctx.createRadialGradient(cx as number, cy as number, 4, cx as number, cy as number, r as number);
-    g.addColorStop(0, col as string);
+  const FCY = 579; // Exact pixel-verified face centerline!
+
+  // Subsurface skin warmth (rosy blood-flow tint aligned strictly to true face landmarks)
+  const sssSpots: [number, number, number, string][] = isRonaldo
+    ? [
+        [278, 492, 56, 'rgba(198, 88, 60, 0.14)'], // left cheekbone warmth
+        [278, 666, 56, 'rgba(198, 88, 60, 0.14)'], // right cheekbone warmth
+        [292, FCY, 34, 'rgba(212, 100, 74, 0.16)'], // nose bridge/tip warmth
+        [309, 325, 44, 'rgba(195, 74, 54, 0.22)'], // left ear SSS
+        [318, 827, 44, 'rgba(195, 74, 54, 0.22)'], // right ear SSS
+      ]
+    : isMessi
+    ? [
+        [278, 488, 64, 'rgba(216, 98, 82, 0.19)'], // Messi warm rosy cheeks
+        [278, 670, 64, 'rgba(216, 98, 82, 0.19)'],
+        [294, FCY, 38, 'rgba(224, 108, 92, 0.19)'], // rosy nose tip
+        [156, FCY, 72, 'rgba(214, 118, 96, 0.08)'], // natural forehead warmth
+        [309, 325, 48, 'rgba(210, 82, 68, 0.26)'], // left ear SSS (prominent in Image 2)
+        [318, 827, 48, 'rgba(210, 82, 68, 0.26)'], // right ear SSS
+      ]
+    : [
+        [278, 492, 54, 'rgba(205, 86, 68, 0.15)'],
+        [278, 666, 54, 'rgba(205, 86, 68, 0.15)'],
+        [294, FCY, 34, 'rgba(220, 108, 86, 0.14)'],
+        [309, 325, 42, 'rgba(200, 74, 58, 0.2)'],
+        [318, 827, 42, 'rgba(200, 74, 58, 0.2)'],
+      ];
+  sssSpots.forEach(([cx, cy, r, col]) => {
+    const g = ctx.createRadialGradient(cx, cy, 4, cx, cy, r);
+    g.addColorStop(0, col);
     g.addColorStop(1, 'rgba(205, 86, 68, 0)');
     ctx.fillStyle = g;
     ctx.beginPath();
-    ctx.arc(cx as number, cy as number, r as number, 0, Math.PI * 2);
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
     ctx.fill();
   });
 
-  // Natural vermilion lip tint (x ~ 344..366, y ~ 474..550)
-  ctx.fillStyle = 'rgba(165, 76, 70, 0.34)';
+  // High-resolution skin pore & micro-variation pass for Ronaldo & Messi (never plastic!)
+  if (isStar) {
+    for (let i = 0; i < 1650; i++) {
+      const px = 112 + rng() * 360;
+      const py = 365 + rng() * 430;
+      // Avoid painting pores directly over eye slits or mouth
+      if (Math.abs(px - 235) < 18 && (Math.abs(py - 511) < 22 || Math.abs(py - 648) < 22)) continue;
+      if (Math.abs(px - 347) < 12 && Math.abs(py - FCY) < 42) continue;
+      const isWarm = rng() > 0.52;
+      ctx.fillStyle = isWarm
+        ? `rgba(128, 62, 38, ${0.045 + rng() * 0.065})`
+        : `rgba(255, 224, 198, ${0.035 + rng() * 0.055})`;
+      const r = 0.8 + rng() * 1.4;
+      ctx.fillRect(px, py, r, r);
+    }
+
+    // Subtle natural T-zone forehead & nose-bridge specular highlight
+    const bridgeGlow = ctx.createRadialGradient(268, FCY, 3, 268, FCY, 44);
+    bridgeGlow.addColorStop(0, isRonaldo ? 'rgba(255, 226, 196, 0.28)' : 'rgba(255, 232, 214, 0.22)');
+    bridgeGlow.addColorStop(1, 'rgba(255, 226, 196, 0)');
+    ctx.fillStyle = bridgeGlow;
+    ctx.fillRect(220, FCY - 46, 98, 92);
+
+    // Subtle forehead athletic tension / expression lines
+    ctx.strokeStyle = isRonaldo ? 'rgba(110, 56, 30, 0.14)' : 'rgba(135, 76, 52, 0.11)';
+    ctx.lineWidth = 1.6;
+    [142, 160].forEach((lx) => {
+      ctx.beginPath();
+      ctx.moveTo(lx, FCY - 82);
+      ctx.quadraticCurveTo(lx - 4, FCY, lx, FCY + 82);
+      ctx.stroke();
+    });
+
+    // Subtle nasolabial folds flanking nose & mouth corners
+    ctx.strokeStyle = isRonaldo ? 'rgba(102, 50, 26, 0.2)' : 'rgba(128, 70, 48, 0.14)';
+    ctx.lineWidth = isRonaldo ? 2.4 : 1.8;
+    ctx.beginPath();
+    ctx.moveTo(298, 548);
+    ctx.quadraticCurveTo(332, 522, 362, 526);
+    ctx.moveTo(298, 610);
+    ctx.quadraticCurveTo(332, 636, 362, 632);
+    ctx.stroke();
+
+    // Crisp subtle upper & lower eyelid depth + lash line
+    [
+      [235, 511],
+      [235, 648],
+    ].forEach(([ex, ey]) => {
+      ctx.strokeStyle = 'rgba(42, 22, 14, 0.58)';
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.moveTo(ex - 11, ey - 18);
+      ctx.quadraticCurveTo(ex - 15, ey, ex - 11, ey + 18);
+      ctx.stroke();
+      // Subtle under-eye natural contour
+      ctx.strokeStyle = isRonaldo ? 'rgba(102, 52, 28, 0.24)' : 'rgba(132, 74, 54, 0.18)';
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      ctx.moveTo(ex + 13, ey - 16);
+      ctx.quadraticCurveTo(ex + 18, ey, ex + 13, ey + 16);
+      ctx.stroke();
+    });
+  }
+
+  // Natural anatomical vermilion lips at exact mouth pixels (x ~ 336..360, y ~ 536..620)
+  const lipGrad = ctx.createRadialGradient(347, FCY, 3, 347, FCY, 44);
+  if (isRonaldo) {
+    lipGrad.addColorStop(0, 'rgba(164, 86, 74, 0.52)');
+    lipGrad.addColorStop(0.65, 'rgba(148, 76, 66, 0.34)');
+    lipGrad.addColorStop(1, 'rgba(148, 76, 66, 0)');
+  } else {
+    lipGrad.addColorStop(0, 'rgba(182, 92, 84, 0.48)');
+    lipGrad.addColorStop(0.65, 'rgba(164, 82, 76, 0.28)');
+    lipGrad.addColorStop(1, 'rgba(164, 82, 76, 0)');
+  }
+  ctx.fillStyle = lipGrad;
   ctx.beginPath();
-  ctx.ellipse(355, 512, 11, 36, 0, 0, Math.PI * 2);
+  ctx.ellipse(347, FCY, 13, 44, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // Crisp mouth parting line
+  ctx.strokeStyle = 'rgba(72, 28, 22, 0.62)';
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.moveTo(346, 538);
+  ctx.quadraticCurveTo(344, FCY, 346, 618);
+  ctx.stroke();
+  // Subtle lower-lip floodlight specular
+  ctx.fillStyle = 'rgba(255, 224, 214, 0.22)';
+  ctx.beginPath();
+  ctx.ellipse(353, FCY, 3.6, 22, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Subtle nose-bridge & forehead floodlight specular highlight
-  const noseGlow = ctx.createRadialGradient(272, 512, 4, 272, 512, 48);
-  noseGlow.addColorStop(0, 'rgba(255, 232, 210, 0.24)');
-  noseGlow.addColorStop(1, 'rgba(255, 232, 210, 0)');
-  ctx.fillStyle = noseGlow;
-  ctx.fillRect(220, 460, 104, 104);
+  // Photorealistic eyeballs painted onto EXACT pixel-verified eyeball islands!
+  const eyeballs: [number, number, number][] = [
+    [579, 191, 70],
+    [819, 427, 68],
+  ];
+  eyeballs.forEach(([ex, ey, er]) => {
+    if (isStar) {
+      // Natural warm-ivory sclera with faint outer lid-shadow gradient (removes muddy red tint!)
+      const scGrad = ctx.createRadialGradient(ex, ey, er * 0.25, ex, ey, er);
+      scGrad.addColorStop(0, '#f7f4f0');
+      scGrad.addColorStop(0.62, '#ebe4de');
+      scGrad.addColorStop(0.86, '#cdb5b0');
+      scGrad.addColorStop(1, '#7a3f3a');
+      ctx.fillStyle = scGrad;
+      ctx.beginPath();
+      ctx.arc(ex, ey, er, 0, Math.PI * 2);
+      ctx.fill();
 
-  // Crisp realistic eyeball specular catchlights & clean sclera at actual eyeball UV islands!
-  [
-    [569, 194],
-    [802, 392],
-  ].forEach(([ex, ey]) => {
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
-    ctx.beginPath();
-    ctx.arc(ex - 4, ey - 4, 4.2, 0, Math.PI * 2);
-    ctx.fill();
-  });
-
-  const isRonaldo = playerId === 'ronaldo';
-  const isMessi = playerId === 'messi';
-
-  if (isRonaldo) {
-    // Sculpted chiseled cheekbone & jawline contour (along cheek hollows x ~ 328, y ~ 396 & 628)
-    ctx.fillStyle = 'rgba(105, 54, 28, 0.26)';
-    ctx.beginPath();
-    ctx.ellipse(326, 392, 40, 16, 0.24, 0, Math.PI * 2);
-    ctx.ellipse(326, 632, 40, 16, -0.24, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Sharp Ronaldo athletic brows (aligned over eye sockets x ~ 198..214)
-    ctx.strokeStyle = '#140d09';
-    ctx.lineWidth = 8;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(208, 416);
-    ctx.quadraticCurveTo(192, 452, 206, 486);
-    ctx.moveTo(206, 538);
-    ctx.quadraticCurveTo(192, 572, 208, 608);
-    ctx.stroke();
-
-    // Clean tapered temple fade
-    ctx.fillStyle = trait.hairCardBase;
-    ctx.globalAlpha = 0.72;
-    ctx.beginPath();
-    ctx.moveTo(86, 326);
-    ctx.lineTo(205, 316);
-    ctx.lineTo(132, 372);
-    ctx.closePath();
-    ctx.fill();
-    ctx.beginPath();
-    ctx.moveTo(86, 698);
-    ctx.lineTo(205, 708);
-    ctx.lineTo(132, 652);
-    ctx.closePath();
-    ctx.fill();
-    ctx.globalAlpha = 1;
-  } else {
-    // Natural sculpted eyebrows (x ~ 198..214)
-    ctx.strokeStyle = trait.hairCardBase;
-    ctx.lineWidth = 7.5;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(210, 420);
-    ctx.quadraticCurveTo(198, 454, 210, 486);
-    ctx.moveTo(210, 538);
-    ctx.quadraticCurveTo(198, 570, 210, 604);
-    ctx.stroke();
-  }
-
-  // Organic multi-tone beard & stubble aligned cleanly to chin (x ~ 372..464) & upper lip (x ~ 326..339)
-  if (trait.facialHair === 'messi_beard' || trait.facialHair === 'full_beard') {
-    // Chin & jawline shadow base
-    const grad = ctx.createRadialGradient(418, 512, 22, 412, 512, 134);
-    grad.addColorStop(0, trait.hairCardBase);
-    grad.addColorStop(0.76, trait.hairCardBase);
-    grad.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = grad;
-    ctx.globalAlpha = trait.facialHair === 'full_beard' ? 0.64 : 0.52;
-    ctx.beginPath();
-    ctx.moveTo(324, 358);
-    ctx.quadraticCurveTo(462, 386, 478, 512);
-    ctx.quadraticCurveTo(462, 638, 324, 666);
-    ctx.quadraticCurveTo(384, 588, 386, 512);
-    ctx.quadraticCurveTo(384, 436, 324, 358);
-    ctx.fill();
-
-    // Fine directional beard hair strokes along chin & jaw
-    ctx.strokeStyle = trait.hairCardBase;
-    ctx.lineWidth = 1.6;
-    for (let s = 0; s < 420; s++) {
-      const bx = 368 + Math.random() * 96;
-      const by = 374 + Math.random() * 276;
-      if (Math.abs(by - 512) > 46 || bx > 374) {
-        ctx.globalAlpha = 0.24 + Math.random() * 0.36;
+      // Delicate capillary hint at corners
+      ctx.strokeStyle = 'rgba(176, 64, 58, 0.2)';
+      ctx.lineWidth = 1.1;
+      for (let v = 0; v < 6; v++) {
+        const a = v * 1.05 + 0.3;
         ctx.beginPath();
-        ctx.moveTo(bx, by);
-        ctx.lineTo(bx + 5, by + (Math.random() - 0.5) * 3);
+        ctx.moveTo(ex + Math.cos(a) * er * 0.88, ey + Math.sin(a) * er * 0.88);
+        ctx.quadraticCurveTo(
+          ex + Math.cos(a + 0.14) * er * 0.65,
+          ey + Math.sin(a + 0.14) * er * 0.65,
+          ex + Math.cos(a) * er * 0.44,
+          ey + Math.sin(a) * er * 0.44
+        );
         ctx.stroke();
       }
-    }
 
-    // Mustache cleanly ABOVE upper lip (x ~ 326..339, leaving lips x ~ 344..366 untouched!)
-    ctx.fillStyle = trait.hairCardBase;
-    ctx.globalAlpha = 0.55;
+      // Rich radial fibrous iris (Ronaldo: deep dark espresso | Messi: warm chestnut-amber brown)
+      const ir = er * 0.42;
+      const irisGrad = ctx.createRadialGradient(ex, ey, ir * 0.25, ex, ey, ir);
+      if (isRonaldo) {
+        irisGrad.addColorStop(0, '#120b07');
+        irisGrad.addColorStop(0.55, '#3b2416');
+        irisGrad.addColorStop(0.84, '#24150c');
+        irisGrad.addColorStop(1, '#0b0705');
+      } else {
+        irisGrad.addColorStop(0, '#1c110a');
+        irisGrad.addColorStop(0.52, '#5e3c22');
+        irisGrad.addColorStop(0.84, '#362112');
+        irisGrad.addColorStop(1, '#120a05');
+      }
+      ctx.fillStyle = irisGrad;
+      ctx.beginPath();
+      ctx.arc(ex, ey, ir, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Radial iris fibers
+      ctx.strokeStyle = isRonaldo ? 'rgba(130, 84, 52, 0.26)' : 'rgba(196, 134, 78, 0.34)';
+      ctx.lineWidth = 0.9;
+      for (let k = 0; k < 44; k++) {
+        const ang = (k / 44) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.moveTo(ex + Math.cos(ang) * ir * 0.35, ey + Math.sin(ang) * ir * 0.35);
+        ctx.lineTo(ex + Math.cos(ang) * ir * 0.9, ey + Math.sin(ang) * ir * 0.9);
+        ctx.stroke();
+      }
+
+      // Deep sharp pupil
+      ctx.fillStyle = '#050404';
+      ctx.beginPath();
+      ctx.arc(ex, ey, ir * 0.4, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Dual floodlight specular catchlights (brings face to life in close-ups!)
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
+      ctx.beginPath();
+      ctx.arc(ex - ir * 0.32, ey - ir * 0.32, ir * 0.16, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(220, 238, 255, 0.65)';
+      ctx.beginPath();
+      ctx.arc(ex + ir * 0.26, ey + ir * 0.24, ir * 0.08, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+      ctx.beginPath();
+      ctx.arc(ex - 4, ey - 4, 4.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  });
+
+  // Helper to paint realistic directional multi-hair eyebrows (zero cartoon strokes!)
+  const paintEyebrow = (
+    yStart: number,
+    yEnd: number,
+    archOffset: number,
+    thickness: number,
+    colorHex: string,
+    highlightHex: string,
+    strokeCount: number
+  ) => {
+    const dir = yEnd > yStart ? 1 : -1;
+    const span = Math.abs(yEnd - yStart);
+    for (let i = 0; i < strokeCount; i++) {
+      const t = i / strokeCount;
+      const baseY = yStart + dir * (t * span + (rng() - 0.5) * 3.5);
+      // Taper brow thicker near inner head, crisp arched tail at outer edge
+      const taper = Math.sin(Math.pow(t, 0.72) * Math.PI);
+      const arch = -Math.sin(Math.pow(t, 0.85) * Math.PI) * archOffset;
+      const baseX = 203 + arch + (rng() - 0.5) * thickness * (0.45 + 0.65 * taper);
+      const len = 5 + taper * 5;
+      const tilt = dir * (0.35 + t * 0.65);
+      ctx.strokeStyle = rng() > 0.22 ? colorHex : highlightHex;
+      ctx.globalAlpha = 0.28 + taper * 0.52;
+      ctx.lineWidth = 1.0 + rng() * 0.8;
+      ctx.beginPath();
+      ctx.moveTo(baseX + 2.5, baseY);
+      ctx.lineTo(baseX - len * 0.7, baseY + tilt * len * 0.85);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  };
+
+  if (isRonaldo) {
+    // Sculpted chiseled cheekbone & jawline contour (aligned to true cy = 579!)
+    ctx.fillStyle = 'rgba(98, 48, 24, 0.24)';
     ctx.beginPath();
-    ctx.ellipse(331, 512, 8, 40, 0, 0, Math.PI * 2);
+    ctx.ellipse(326, 462, 42, 16, 0.24, 0, Math.PI * 2);
+    ctx.ellipse(326, 696, 42, 16, -0.24, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Subtle sculpted straight nose-bridge side planes
+    ctx.fillStyle = 'rgba(104, 52, 28, 0.14)';
+    ctx.fillRect(228, FCY - 22, 70, 9);
+    ctx.fillRect(228, FCY + 13, 70, 9);
+
+    // Subtle chin dimple / cleft shadow matching Image 1
+    const cleft = ctx.createRadialGradient(398, FCY, 2, 398, FCY, 16);
+    cleft.addColorStop(0, 'rgba(92, 44, 24, 0.22)');
+    cleft.addColorStop(1, 'rgba(92, 44, 24, 0)');
+    ctx.fillStyle = cleft;
+    ctx.beginPath();
+    ctx.arc(398, FCY, 16, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Ronaldo thick crisp dark-espresso arched eyebrows (inner head low, sharp outer arch - Image 1)
+    paintEyebrow(548, 476, 11, 11.5, '#140e0b', '#2f221b', 250);
+    paintEyebrow(610, 682, 11, 11.5, '#140e0b', '#2f221b', 250);
+
+    // Subtle natural athletic jaw stubble shadow (Image 1 has crisp faint razor stubble!)
+    ctx.fillStyle = '#1d1511';
+    for (let s = 0; s < 620; s++) {
+      const bx = 368 + rng() * 98;
+      const by = 415 + rng() * 328;
+      if (Math.hypot(bx - 420, (by - FCY) * 0.72) < 118) {
+        ctx.globalAlpha = 0.09 + rng() * 0.14;
+        ctx.fillRect(bx, by, 1.6, 1.9);
+      }
+    }
+    // Faint upper-lip shadow stubble above lips (x ~ 318..334)
+    for (let s = 0; s < 130; s++) {
+      const bx = 319 + rng() * 14;
+      const by = FCY - 46 + rng() * 92;
+      ctx.globalAlpha = 0.07 + rng() * 0.1;
+      ctx.fillRect(bx, by, 1.4, 1.6);
+    }
+    ctx.globalAlpha = 1;
+
+    // Clean razor-tapered high-fade temple hairline matching Image 1
+    ctx.fillStyle = '#16110e';
+    ctx.globalAlpha = 0.68;
+    ctx.beginPath();
+    ctx.moveTo(82, 370);
+    ctx.lineTo(222, 360);
+    ctx.lineTo(148, 424);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(82, 788);
+    ctx.lineTo(222, 798);
+    ctx.lineTo(148, 734);
+    ctx.closePath();
     ctx.fill();
     ctx.globalAlpha = 1;
-  } else if (trait.facialHair === 'stubble') {
-    ctx.fillStyle = trait.hairCardBase;
-    for (let s = 0; s < 260; s++) {
-      const bx = 368 + Math.random() * 88;
-      const by = 406 + Math.random() * 212;
-      ctx.globalAlpha = 0.14 + Math.random() * 0.18;
-      ctx.fillRect(bx, by, 2.2, 2.2);
-    }
-    ctx.globalAlpha = 1;
-  }
+  } else if (isMessi) {
+    // Messi natural softer warm-brown straight-arched eyebrows (Image 2)
+    paintEyebrow(548, 478, 7, 10.5, '#3b281c', '#6e4931', 210);
+    paintEyebrow(610, 680, 7, 10.5, '#3b281c', '#6e4931', 210);
 
-  // Subtle sideburn fade for Messi
-  if (isMessi) {
-    ctx.fillStyle = trait.hairCardBase;
+    // Subtle nose side shading matching Messi's refined straight bridge in Image 2
+    ctx.fillStyle = 'rgba(130, 72, 52, 0.11)';
+    ctx.fillRect(228, FCY - 20, 72, 8);
+    ctx.fillRect(228, FCY + 12, 72, 8);
+
+    // Authentic Messi closely-trimmed full beard & mustache (Image 2)
+    // Multi-tone blend: dark brown (#2d1c12), chestnut (#53321e), warm auburn highlight (#7c4c2f)
+    const beardBase = ctx.createRadialGradient(422, FCY, 26, 412, FCY, 152);
+    beardBase.addColorStop(0, 'rgba(46, 28, 17, 0.68)');
+    beardBase.addColorStop(0.68, 'rgba(66, 40, 24, 0.56)');
+    beardBase.addColorStop(1, 'rgba(66, 40, 24, 0)');
+    ctx.fillStyle = beardBase;
+    ctx.beginPath();
+    ctx.moveTo(318, 392);
+    ctx.quadraticCurveTo(476, 416, 492, FCY);
+    ctx.quadraticCurveTo(476, 742, 318, 766);
+    ctx.quadraticCurveTo(372, 668, 372, FCY);
+    ctx.quadraticCurveTo(372, 490, 318, 392);
+    ctx.fill();
+
+    const beardPalette = ['#26170f', '#3c2416', '#56341f', '#75472a', '#895838'];
+    // 2,600+ fine tapered directional beard strokes across jaw, chin & clean curved cheek line
+    ctx.lineCap = 'round';
+    for (let s = 0; s < 2650; s++) {
+      const sideBias = rng();
+      let bx: number;
+      let by: number;
+      if (sideBias < 0.72) {
+        // Dense chin & jawline beard body
+        bx = 368 + rng() * 108;
+        by = 398 + rng() * 362;
+      } else {
+        // Tapered cheek & sideburn rise toward ears (clean natural cheek line matching Image 2)
+        const isLeft = rng() < 0.5;
+        bx = 310 + rng() * 78;
+        const cheekT = (bx - 310) / 78;
+        by = isLeft
+          ? 392 + rng() * (76 + cheekT * 36)
+          : 766 - rng() * (76 + cheekT * 36);
+      }
+
+      // Fade naturally along jaw boundary and leave lips x ~ 336..362, y ~ 534..622 completely clean!
+      const dy = by - FCY;
+      if (Math.abs(bx - 349) < 16 && Math.abs(dy) < 46) continue;
+      if (Math.hypot((bx - 420) * 0.92, dy * 0.62) > 122) continue;
+
+      const isAuburnZone = Math.abs(dy) < 58 && bx > 372 && bx < 445;
+      const colIdx = isAuburnZone && rng() > 0.35
+        ? 2 + Math.floor(rng() * 3)
+        : Math.floor(rng() * 4);
+      ctx.strokeStyle = beardPalette[colIdx];
+      ctx.globalAlpha = 0.24 + rng() * 0.42;
+      ctx.lineWidth = 0.9 + rng() * 1.1;
+      const len = 4.5 + rng() * 5.5;
+      const flowY = dy * 0.012 + (rng() - 0.5) * 2.2;
+      ctx.beginPath();
+      ctx.moveTo(bx, by);
+      ctx.lineTo(bx + len, by + flowY);
+      ctx.stroke();
+    }
+
+    // Soul patch cleanly beneath lower lip
+    for (let s = 0; s < 110; s++) {
+      const bx = 362 + rng() * 20;
+      const by = FCY - 18 + rng() * 36;
+      ctx.strokeStyle = beardPalette[Math.floor(rng() * 3)];
+      ctx.globalAlpha = 0.35 + rng() * 0.35;
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(bx, by);
+      ctx.lineTo(bx + 5, by + (rng() - 0.5) * 1.6);
+      ctx.stroke();
+    }
+
+    // Authentic tapered Messi mustache arching neatly above upper lip (leaving lips clear!)
+    ctx.fillStyle = 'rgba(54, 32, 19, 0.48)';
+    ctx.beginPath();
+    ctx.ellipse(326, FCY, 8.5, 48, 0, 0, Math.PI * 2);
+    ctx.fill();
+    for (let s = 0; s < 260; s++) {
+      const t = rng() * 2 - 1;
+      const by = FCY + t * 52;
+      const bx = 319 + Math.abs(t) * 6 + rng() * 11;
+      const col = rng() > 0.45 ? beardPalette[3] : beardPalette[1];
+      ctx.strokeStyle = col;
+      ctx.globalAlpha = 0.32 + rng() * 0.38;
+      ctx.lineWidth = 1.05;
+      ctx.beginPath();
+      ctx.moveTo(bx - 3, by - t * 2);
+      ctx.lineTo(bx + 4.5, by + t * 3.5);
+      ctx.stroke();
+    }
+
+    // Soft sideburn connection into swept chestnut hair (Image 2)
+    ctx.fillStyle = '#312116';
     ctx.globalAlpha = 0.52;
-    ctx.fillRect(138, 336, 128, 28);
-    ctx.fillRect(138, 660, 128, 28);
+    ctx.fillRect(148, 376, 168, 28);
+    ctx.fillRect(148, 754, 168, 28);
     ctx.globalAlpha = 1;
+  } else {
+    // Clean natural eyebrows aligned accurately for all other players
+    paintEyebrow(548, 480, 8, 9.5, trait.hairCardBase, trait.hairCardHighlight, 110);
+    paintEyebrow(610, 678, 8, 9.5, trait.hairCardBase, trait.hairCardHighlight, 110);
+
+    if (trait.facialHair === 'full_beard') {
+      const grad = ctx.createRadialGradient(420, FCY, 24, 412, FCY, 140);
+      grad.addColorStop(0, trait.hairCardBase);
+      grad.addColorStop(0.76, trait.hairCardBase);
+      grad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = grad;
+      ctx.globalAlpha = 0.58;
+      ctx.beginPath();
+      ctx.moveTo(324, 405);
+      ctx.quadraticCurveTo(470, 425, 486, FCY);
+      ctx.quadraticCurveTo(470, 733, 324, 753);
+      ctx.quadraticCurveTo(378, 660, 378, FCY);
+      ctx.quadraticCurveTo(378, 498, 324, 405);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    } else if (trait.facialHair === 'stubble') {
+      ctx.fillStyle = trait.hairCardBase;
+      for (let s = 0; s < 260; s++) {
+        const bx = 370 + rng() * 92;
+        const by = 435 + rng() * 288;
+        ctx.globalAlpha = 0.12 + rng() * 0.16;
+        ctx.fillRect(bx, by, 2.2, 2.2);
+      }
+      ctx.globalAlpha = 1;
+    }
   }
 
   ctx.restore();
@@ -597,7 +1156,7 @@ function createKitShirtTexture(
   maxAnisotropy: number
 ): THREE.CanvasTexture {
   const isStar = app.playerId === 'ronaldo' || app.playerId === 'messi';
-  const texSize = isStar ? 1024 : 512;
+  const texSize = isStar ? 2048 : 512;
   const size = 2048;
   const canvas = document.createElement('canvas');
   canvas.width = texSize;
@@ -733,71 +1292,154 @@ function createKitShirtTexture(
     ctx.fillRect(284, 810, 390, 32);
   }
 
+  // Double-needle stitch seam lines across collar, raglan shoulders, cuffs & hem for sharp AAA close-up detail
+  if (isStar) {
+    ctx.save();
+    ctx.strokeStyle =
+      app.clubId === 'real_madrid' && app.kitVariant === 'home'
+        ? 'rgba(15, 23, 42, 0.14)'
+        : 'rgba(255, 255, 255, 0.16)';
+    ctx.lineWidth = 3;
+    ctx.setLineDash([12, 8]);
+    ctx.beginPath();
+    ctx.arc(1264, 164, 254, 0.12, Math.PI - 0.12);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(284, 796);
+    ctx.lineTo(674, 796);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(100, 1790);
+    ctx.lineTo(1948, 1790);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
   if (app.playerId !== 'referee') {
     // Embroidered Woven Club Crest on Left Chest (UV: x=1448, y=560 in 2048px)
     const cx = 1448;
     const cy = 560;
     ctx.fillStyle = app.clubId === 'real_madrid' ? '#FFFFFF' : '#004B96';
     ctx.beginPath();
-    ctx.arc(cx, cy, 68, 0, Math.PI * 2);
+    ctx.arc(cx, cy, 72, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = accent;
-    ctx.lineWidth = 10;
+    ctx.lineWidth = 11;
     ctx.stroke();
-
-    if (app.clubId === 'real_madrid') {
-      ctx.fillStyle = '#CFA63A';
-      ctx.fillRect(cx - 32, cy - 88, 64, 24);
-      ctx.fillStyle = '#DC2626';
-      ctx.fillRect(cx - 20, cy - 80, 40, 8);
-      ctx.strokeStyle = '#1D4ED8';
-      ctx.lineWidth = 12;
+    if (isStar) {
+      ctx.strokeStyle = 'rgba(0,0,0,0.28)';
+      ctx.lineWidth = 3;
       ctx.beginPath();
-      ctx.moveTo(cx - 42, cy - 42);
-      ctx.lineTo(cx + 42, cy + 42);
+      ctx.arc(cx, cy, 78, 0, Math.PI * 2);
       ctx.stroke();
-    } else {
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(cx - 44, cy - 44, 44, 40);
-      ctx.fillStyle = '#DC2626';
-      ctx.fillRect(cx - 28, cy - 44, 12, 40);
-      ctx.fillRect(cx - 44, cy - 30, 44, 12);
-      ctx.fillStyle = '#FACC15';
-      ctx.fillRect(cx, cy - 44, 44, 40);
-      ctx.fillStyle = '#9E003F';
-      ctx.fillRect(cx + 8, cy - 44, 10, 40);
-      ctx.fillRect(cx + 26, cy - 44, 10, 40);
-      ctx.fillStyle = '#004B96';
-      ctx.fillRect(cx - 44, cy + 4, 88, 36);
-      ctx.fillStyle = '#9E003F';
-      ctx.fillRect(cx - 24, cy + 4, 16, 36);
-      ctx.fillRect(cx + 8, cy + 4, 16, 36);
     }
 
-    // Crisp Front Chest Sponsor
+    if (app.clubId === 'real_madrid') {
+      // Gold embroidered crown + jewels + diagonal royal sash
+      ctx.fillStyle = '#CFA63A';
+      ctx.beginPath();
+      ctx.moveTo(cx - 38, cy - 68);
+      ctx.lineTo(cx - 30, cy - 96);
+      ctx.lineTo(cx - 12, cy - 82);
+      ctx.lineTo(cx, cy - 102);
+      ctx.lineTo(cx + 12, cy - 82);
+      ctx.lineTo(cx + 30, cy - 96);
+      ctx.lineTo(cx + 38, cy - 68);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#DC2626';
+      ctx.fillRect(cx - 22, cy - 78, 44, 7);
+      ctx.strokeStyle = '#1D4ED8';
+      ctx.lineWidth = 13;
+      ctx.beginPath();
+      ctx.moveTo(cx - 46, cy - 46);
+      ctx.lineTo(cx + 46, cy + 46);
+      ctx.stroke();
+      ctx.strokeStyle = '#CFA63A';
+      ctx.lineWidth = 5;
+      ctx.strokeRect(cx - 22, cy - 22, 44, 44);
+      ctx.fillStyle = '#0F172A';
+      ctx.font = '900 26px Archivo, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('MCF', cx, cy + 2);
+    } else {
+      // FC Barcelona shield quadrants: St. George Cross, Senyera stripes, Blaugrana + golden ball
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(cx - 48, cy - 48, 48, 44);
+      ctx.fillStyle = '#DC2626';
+      ctx.fillRect(cx - 30, cy - 48, 12, 44);
+      ctx.fillRect(cx - 48, cy - 32, 48, 12);
+      ctx.fillStyle = '#FACC15';
+      ctx.fillRect(cx, cy - 48, 48, 44);
+      ctx.fillStyle = '#9E003F';
+      ctx.fillRect(cx + 6, cy - 48, 8, 44);
+      ctx.fillRect(cx + 22, cy - 48, 8, 44);
+      ctx.fillRect(cx + 38, cy - 48, 6, 44);
+      ctx.fillStyle = '#004B96';
+      ctx.fillRect(cx - 48, cy + 4, 96, 40);
+      ctx.fillStyle = '#9E003F';
+      ctx.fillRect(cx - 28, cy + 4, 16, 40);
+      ctx.fillRect(cx + 12, cy + 4, 16, 40);
+      ctx.fillStyle = '#FACC15';
+      ctx.fillRect(cx - 48, cy - 6, 96, 12);
+      ctx.fillStyle = '#0F172A';
+      ctx.font = '900 18px Archivo, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('FCB', cx, cy + 1);
+      ctx.fillStyle = '#FACC15';
+      ctx.beginPath();
+      ctx.arc(cx, cy + 26, 12, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Crisp Front Chest Sponsor with sharp tracking
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = sponsorColor;
-    ctx.font = '800 88px Archivo, sans-serif';
+    ctx.font = '900 92px Archivo, sans-serif';
     ctx.fillText(app.clubId === 'real_madrid' ? 'IK 2026' : 'EL CLÁSICO', 1260, 824);
     ctx.fillStyle = accent;
-    ctx.font = '800 42px Archivo, sans-serif';
-    ctx.fillText(app.clubId === 'real_madrid' ? 'MADRID 11–12' : 'FCB 11–12', 1260, 912);
+    ctx.font = '800 44px Archivo, sans-serif';
+    ctx.fillText(app.clubId === 'real_madrid' ? 'MADRID 11–12' : 'FCB 11–12', 1260, 914);
 
-    // Back Surname (UV: x=480, y=1120 in 2048px)
-    ctx.font = '800 92px Archivo, sans-serif';
+    // Authentic lower-hem jock-tag patch for stars
+    if (isStar) {
+      ctx.fillStyle = '#0F172A';
+      ctx.fillRect(1560, 1650, 148, 56);
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 4;
+      ctx.strokeRect(1560, 1650, 148, 56);
+      ctx.fillStyle = accent;
+      ctx.font = '800 22px "Spline Sans Mono", monospace';
+      ctx.fillText(app.playerId === 'ronaldo' ? 'AUTH #07' : 'AUTH #10', 1634, 1679);
+    }
+
+    // Razor-sharp Back Surname (UV: x=480, y=1120 in 2048px)
+    ctx.lineJoin = 'round';
+    ctx.miterLimit = 2;
+    ctx.font = '900 96px Archivo, sans-serif';
     ctx.fillStyle = numColor;
     ctx.strokeStyle = numOutline;
-    ctx.lineWidth = 10;
+    ctx.lineWidth = 12;
     const surname = app.shortName.toUpperCase().slice(0, 11);
     ctx.strokeText(surname, 480, 1120);
     ctx.fillText(surname, 480, 1120);
 
-    // Back Jersey Number (UV: x=480, y=1448 in 2048px)
-    ctx.font = '800 416px "Spline Sans Mono", monospace';
-    ctx.lineWidth = 20;
+    // Ultra-sharp Back Jersey Number with double keyline border (UV: x=480, y=1448 in 2048px)
+    ctx.font = '900 426px "Spline Sans Mono", monospace';
+    ctx.lineWidth = 26;
+    ctx.strokeStyle = numOutline;
     ctx.strokeText(String(app.number), 480, 1448);
+    ctx.fillStyle = numColor;
     ctx.fillText(String(app.number), 480, 1448);
+    if (isStar) {
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.36)';
+      ctx.strokeText(String(app.number), 480, 1448);
+    }
   } else {
     ctx.fillStyle = accent;
     ctx.fillRect(1400, 500, 100, 124);
@@ -823,9 +1465,10 @@ function createTintedFabricTexture(
   tintHex: string,
   accentHex: string | null,
   kind: 'shorts' | 'socks' | 'shoes',
-  maxAnisotropy: number
+  maxAnisotropy: number,
+  isStar = false
 ): THREE.CanvasTexture {
-  const texSize = 512;
+  const texSize = isStar ? 1024 : 512;
   const size = 1024;
   const canvas = document.createElement('canvas');
   canvas.width = texSize;
@@ -949,17 +1592,17 @@ function buildHairCardLayer(
   };
 
   if (style === 'ronaldo_fade') {
-    // Sculpted Ronaldo swept undercut pompadour crest made of layered angled strand cards
-    const topGeo = makeCurvedCard(11.5, 16.5, 3.2);
-    const sideGeo = makeCurvedCard(8.5, 13.5, 2.2);
-    const frontGeo = makeCurvedCard(10.5, 11.5, 2.8);
+    // Sculpted Ronaldo razor-fade undercut + swept dark crest matched closely to Image 1
+    const topGeo = makeCurvedCard(11.0, 15.8, 3.0);
+    const sideGeo = makeCurvedCard(7.8, 12.2, 2.0);
+    const frontGeo = makeCurvedCard(10.2, 10.6, 2.6);
 
     [
-      { g: topGeo, p: [0.2, 22.8, 1.5], r: [-Math.PI / 2 + 0.18, 0.05, -0.14] },
-      { g: topGeo, p: [0.8, 23.6, 2.6], r: [-Math.PI / 2 + 0.25, 0.12, -0.2] },
-      { g: frontGeo, p: [0.6, 22.0, 8.2], r: [-0.95, 0.15, -0.18] },
-      { g: sideGeo, p: [-3.2, 21.8, 2.4], r: [-Math.PI / 2 + 0.35, -0.35, -0.1] },
-      { g: sideGeo, p: [3.6, 21.5, 2.4], r: [-Math.PI / 2 + 0.35, 0.35, -0.22] },
+      { g: topGeo, p: [0.35, 22.9, 1.8], r: [-Math.PI / 2 + 0.16, 0.06, -0.16] },
+      { g: topGeo, p: [0.95, 23.75, 2.9], r: [-Math.PI / 2 + 0.24, 0.14, -0.22] },
+      { g: frontGeo, p: [0.75, 22.3, 8.0], r: [-0.98, 0.18, -0.2] },
+      { g: sideGeo, p: [-2.8, 21.8, 2.5], r: [-Math.PI / 2 + 0.34, -0.32, -0.1] },
+      { g: sideGeo, p: [3.3, 21.5, 2.5], r: [-Math.PI / 2 + 0.34, 0.32, -0.24] },
     ].forEach((c) => {
       const m = new THREE.Mesh(c.g, cardMat);
       m.position.set(c.p[0], c.p[1], c.p[2]);
@@ -968,17 +1611,17 @@ function buildHairCardLayer(
       parentBone.add(m);
     });
   } else if (style === 'messi_swept') {
-    // Natural layered 2011-12 Messi swept fringe & crown hair-cards
-    const crownGeo = makeCurvedCard(14.0, 15.0, 3.6);
-    const fringeGeo = makeCurvedCard(13.5, 9.5, 2.4);
-    const templeGeo = makeCurvedCard(8.5, 11.0, 1.8);
+    // Authentic Messi neatly combed-back dark chestnut crown exposing forehead (matched to Image 2)
+    const crownGeo = makeCurvedCard(13.8, 15.2, 3.4);
+    const backGeo = makeCurvedCard(12.2, 10.5, 2.6);
+    const templeGeo = makeCurvedCard(7.8, 10.6, 1.7);
 
     [
-      { g: crownGeo, p: [0, 22.2, 0.8], r: [-Math.PI / 2 + 0.14, 0, 0.1] },
-      { g: fringeGeo, p: [-0.6, 19.6, 8.6], r: [-0.38, -0.12, 0.2] },
-      { g: fringeGeo, p: [1.0, 20.1, 8.2], r: [-0.46, 0.1, 0.15] },
-      { g: templeGeo, p: [-8.2, 16.5, 1.5], r: [0.1, -Math.PI / 2 + 0.2, 0.08] },
-      { g: templeGeo, p: [8.2, 16.5, 1.5], r: [0.1, Math.PI / 2 - 0.2, -0.08] },
+      { g: crownGeo, p: [-0.3, 22.4, 0.4], r: [-Math.PI / 2 + 0.08, -0.05, 0.12] },
+      { g: crownGeo, p: [0.4, 22.9, -0.8], r: [-Math.PI / 2 - 0.04, 0.06, 0.08] },
+      { g: backGeo, p: [0, 21.0, 6.2], r: [-1.18, 0.04, 0.14] },
+      { g: templeGeo, p: [-7.8, 17.6, 0.8], r: [0.06, -Math.PI / 2 + 0.18, 0.12] },
+      { g: templeGeo, p: [7.8, 17.6, 0.8], r: [0.06, Math.PI / 2 - 0.18, -0.12] },
     ].forEach((c) => {
       const m = new THREE.Mesh(c.g, cardMat);
       m.position.set(c.p[0], c.p[1], c.p[2]);
@@ -1068,7 +1711,10 @@ export function createFootballerRig(
       ? '#FEF08A'
       : null;
 
-  const skinNormalTex = getSharedSkinNormalTexture();
+  const isStar = app.playerId === 'ronaldo' || app.playerId === 'messi';
+  const skinNormalTex = isStar
+    ? getStarSkinNormalTexture(app.playerId as 'ronaldo' | 'messi')
+    : getSharedSkinNormalTexture();
   const fabricNormalTex = getSharedFabricNormalTexture();
 
   const bodyTex = createBodySkinTexture(assets, trait, app.playerId, maxAnisotropy);
@@ -1078,40 +1724,69 @@ export function createFootballerRig(
     shortsHex,
     app.playerId === 'referee' ? null : accentHex,
     'shorts',
-    maxAnisotropy
+    maxAnisotropy,
+    isStar
   );
   const socksTex = createTintedFabricTexture(
     assets.socksBaseImg,
     socksHex,
     app.playerId === 'referee' ? null : accentHex,
     'socks',
-    maxAnisotropy
+    maxAnisotropy,
+    isStar
   );
   const shoesTex = createTintedFabricTexture(
     assets.shoesBaseImg,
     bootHex,
     bootAccent,
     'shoes',
-    maxAnisotropy
+    maxAnisotropy,
+    isStar
   );
 
-  // Calibrated fast PBR Materials (clearcoat reserved for boots to keep 60 FPS across 23 players)
-  const bodyMat = new THREE.MeshStandardMaterial({
-    map: bodyTex,
-    normalMap: skinNormalTex,
-    normalScale: new THREE.Vector2(0.24, 0.24),
-    roughness: 0.48,
-    metalness: 0.02,
-    envMapIntensity: 0.85,
-  });
-  const shirtMat = new THREE.MeshStandardMaterial({
-    map: shirtTex,
-    normalMap: fabricNormalTex,
-    normalScale: new THREE.Vector2(0.36, 0.36),
-    roughness: 0.68,
-    metalness: 0.04,
-    envMapIntensity: 0.78,
-  });
+  // Use rich Physical PBR (subsurface skin sheen + light athletic sweat specular + woven jersey sheen) ONLY for Ronaldo & Messi
+  const bodyMat = isStar
+    ? new THREE.MeshPhysicalMaterial({
+        map: bodyTex,
+        normalMap: skinNormalTex,
+        normalScale: new THREE.Vector2(app.playerId === 'messi' ? 0.52 : 0.42, app.playerId === 'messi' ? 0.52 : 0.42),
+        roughness: app.playerId === 'ronaldo' ? 0.42 : 0.48,
+        metalness: 0.02,
+        sheen: 0.36,
+        sheenRoughness: 0.58,
+        sheenColor: new THREE.Color(app.playerId === 'messi' ? '#ffcdb8' : '#f5c09e'),
+        clearcoat: 0.14,
+        clearcoatRoughness: 0.34,
+        envMapIntensity: 0.9,
+      })
+    : new THREE.MeshStandardMaterial({
+        map: bodyTex,
+        normalMap: skinNormalTex,
+        normalScale: new THREE.Vector2(0.24, 0.24),
+        roughness: 0.48,
+        metalness: 0.02,
+        envMapIntensity: 0.85,
+      });
+  const shirtMat = isStar
+    ? new THREE.MeshPhysicalMaterial({
+        map: shirtTex,
+        normalMap: fabricNormalTex,
+        normalScale: new THREE.Vector2(0.46, 0.46),
+        roughness: 0.64,
+        metalness: 0.04,
+        sheen: 0.42,
+        sheenRoughness: 0.54,
+        sheenColor: new THREE.Color('#ffffff'),
+        envMapIntensity: 0.82,
+      })
+    : new THREE.MeshStandardMaterial({
+        map: shirtTex,
+        normalMap: fabricNormalTex,
+        normalScale: new THREE.Vector2(0.36, 0.36),
+        roughness: 0.68,
+        metalness: 0.04,
+        envMapIntensity: 0.78,
+      });
   const shortsMat = new THREE.MeshStandardMaterial({
     map: shortsTex,
     normalMap: fabricNormalTex,
@@ -1188,6 +1863,13 @@ export function createFootballerRig(
     const matName = origMat?.name ?? '';
 
     if (mesh.name.includes('Body') || matName === 'Body_Material') {
+      if (isStar) {
+        // Real 3D facial topology sculpting exclusively for Ronaldo (Image 1) & Messi (Image 2)
+        const sculptedBodyGeo = mesh.geometry.clone();
+        sculptStarBodyGeometry(sculptedBodyGeo, app.playerId as 'ronaldo' | 'messi');
+        mesh.geometry = sculptedBodyGeo;
+        disposables.push(sculptedBodyGeo);
+      }
       mesh.material = bodyMat;
     } else if (mesh.name.includes('Shirt') || matName === 'Shirt_Material') {
       mesh.material = shirtMat;
@@ -1199,10 +1881,16 @@ export function createFootballerRig(
       mesh.material = shoesMat;
     } else if (mesh.name.includes('Hair') || matName === 'Ch38_hair') {
       mesh.castShadow = false;
+      if (isStar) {
+        const sculptedHairGeo = mesh.geometry.clone();
+        sculptStarHairGeometry(sculptedHairGeo, app.playerId as 'ronaldo' | 'messi');
+        mesh.geometry = sculptedHairGeo;
+        disposables.push(sculptedHairGeo);
+      }
       // Preserve Ch38_hair's native 8k-vertex sculpted strands and built-in Hair-Hair normalMap!
       const hairClone = (origMat as THREE.MeshStandardMaterial).clone();
       hairClone.color.set(trait.hairTint);
-      hairClone.roughness = trait.hairStyle === 'ronaldo_fade' ? 0.38 : 0.56;
+      hairClone.roughness = trait.hairStyle === 'ronaldo_fade' ? 0.34 : 0.54;
       hairClone.metalness = 0.08;
       hairClone.alphaTest = 0.32;
       hairClone.transparent = false;
@@ -1210,8 +1898,8 @@ export function createFootballerRig(
       if (trait.hairStyle === 'buzz') {
         mesh.scale.set(0.95, 0.96, 0.95);
       } else if (trait.hairStyle === 'ronaldo_fade') {
-        // Taper sides slightly to showcase sharp undercut + crest cards
-        mesh.scale.set(0.94, 1.01, 0.98);
+        // Taper sides slightly to showcase razor high-fade + sculpted crest
+        mesh.scale.set(0.95, 1.01, 0.985);
       }
       disposables.push(hairClone);
       mesh.material = hairClone;
@@ -2115,10 +2803,27 @@ export function animatePlayerRig(rig: PlayerRig, anim: AnimationInput) {
       rotateParentSpace(b.head, _axisY, clampVal(anim.lookAtAngle, -0.72, 0.72));
     }
     if (isRonaldo) {
-      rotateParentSpace(b.spine2, _axisX, anim.isSprinting ? -0.14 : -0.08);
+      // Signature CR7 athletic upright chest, crisp pumping sprinter arms & intense gaze
+      rotateParentSpace(b.spine2, _axisX, anim.isSprinting ? -0.16 : -0.1);
+      rotateParentSpace(b.head, _axisX, anim.isSprinting ? 0.09 : 0.04);
+      const pump = Math.sin(anim.elapsed * (anim.isSprinting ? 14 : 9) + anim.phaseOffset) * 0.12;
+      rotateParentSpace(b.leftShoulder, _axisZ, 0.08);
+      rotateParentSpace(b.rightShoulder, _axisZ, -0.08);
+      rotateParentSpace(b.leftForeArm, _axisX, -0.18 + pump);
+      rotateParentSpace(b.rightForeArm, _axisX, -0.18 - pump);
     } else if (isMessi) {
-      rotateParentSpace(b.spine2, _axisX, 0.14);
-      rig.modelGroup.position.y -= 0.03;
+      // Signature Messi compact low center-of-gravity lean, tucked balancing arms & rapid dribble sway
+      rotateParentSpace(b.spine2, _axisX, 0.16);
+      rig.modelGroup.position.y -= 0.036;
+      rotateParentSpace(b.leftShoulder, _axisZ, 0.18);
+      rotateParentSpace(b.rightShoulder, _axisZ, -0.18);
+      rotateParentSpace(b.leftForeArm, _axisX, -0.32);
+      rotateParentSpace(b.rightForeArm, _axisX, -0.32);
+      if (anim.isDribbling) {
+        const sway = Math.sin(anim.elapsed * 12.5 + anim.phaseOffset);
+        rig.modelGroup.rotation.z += sway * 0.065;
+        rotateParentSpace(b.head, _axisX, 0.09);
+      }
     }
   } else if (wantOneShot === 'none') {
     if (anim.isGk) {
@@ -2132,7 +2837,12 @@ export function animatePlayerRig(rig: PlayerRig, anim: AnimationInput) {
       rotateParentSpace(b.rightForeArm, _axisX, -0.68);
     } else {
       const breath = Math.sin(anim.elapsed * 2.4 + anim.phaseOffset);
-      rotateParentSpace(b.spine2, _axisX, breath * 0.025);
+      rotateParentSpace(b.spine2, _axisX, breath * 0.025 + (isRonaldo ? -0.07 : isMessi ? 0.05 : 0));
+      if (isRonaldo) {
+        // Focused chest-out standing readiness posture (matches Image 1 composure)
+        rotateParentSpace(b.leftShoulder, _axisZ, 0.11);
+        rotateParentSpace(b.rightShoulder, _axisZ, -0.11);
+      }
       const headLook =
         !anim.interaction && anim.lookAtAngle !== undefined
           ? clampVal(anim.lookAtAngle, -0.75, 0.75)
