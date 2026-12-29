@@ -3548,6 +3548,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
           }
           sim.cutawayMode = 'COACH_TACTICS';
           sim.cutawayTimer = 2.0;
+          stadiumHandle.triggerMissReaction(b.x > 0 ? 'user' : 'ai', 3.0);
           setCutawayTag({
             title: 'OFF THE WOODWORK!',
             subtitle: 'Manager reacts in technical area as supporters roar',
@@ -3567,6 +3568,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
               }
               sim.cutawayMode = 'CROWD_CHEER';
               sim.cutawayTimer = 1.8;
+              stadiumHandle.triggerMissReaction('user', 2.8);
               setCutawayTag({
                 title: 'CLOSE CHANCE!',
                 subtitle: 'Stands erupt as shot whistles past the post',
@@ -3590,6 +3592,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
               }
               sim.cutawayMode = 'CROWD_CHEER';
               sim.cutawayTimer = 1.8;
+              stadiumHandle.triggerMissReaction('ai', 2.8);
               setCutawayTag({
                 title: 'NARROW MISS!',
                 subtitle: 'Goalkeeper organizes backline for Goal Kick',

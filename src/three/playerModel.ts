@@ -309,11 +309,43 @@ function sculptStarBodyGeometry(geo: THREE.BufferGeometry, playerId: 'ronaldo' |
         x += sgnX * neck * 0.0026;
       }
 
+      // Athletic V-taper waist & broad shoulder contour (sleek CR7 silhouette)
+      if (y > 0.94 && y < 1.46 && ax < 0.27) {
+        const waistTaper = gauss(y, 1.03, 0.09);
+        const shoulderLat = gauss(y, 1.38, 0.08) * smooth(0.08, 0.22, ax);
+        x *= 1 - waistTaper * 0.045;
+        x += sgnX * shoulderLat * 0.008;
+        // Subtle sculpted chest projection
+        const chest = gauss(y, 1.30, 0.065) * smooth(0.01, 0.09, z) * smooth(0.14, 0.03, ax);
+        z += chest * 0.007;
+      }
+
+      // Naturally muscular, well-defined, lean footballer legs (NOT thick or oversized!)
+      if (y > 0.06 && y < 0.93 && ax > 0.025 && ax < 0.23) {
+        const legCx = 0.098;
+        const dx = x - sgnX * legCx;
+        // Slim excess lateral thigh bulk & keep natural athletic taper down to the knee
+        const upperThigh = gauss(y, 0.72, 0.14);
+        x = sgnX * legCx + dx * (1 - upperThigh * 0.11);
+        z *= 1 - upperThigh * 0.06;
+        // Subtle front quadricep teardrop muscle curve above knee
+        const quad = gauss(y, 0.62, 0.1) * smooth(0.02, 0.08, z);
+        z += quad * 0.0055;
+        // Crisp athletic knee taper
+        const kneeTaper = gauss(y, 0.47, 0.055);
+        x = sgnX * legCx + (x - sgnX * legCx) * (1 - kneeTaper * 0.08);
+        // Defined gastrocnemius calf contour & trim athletic ankle
+        const calf = gauss(y, 0.31, 0.075) * smooth(0.01, -0.05, z);
+        z -= calf * 0.006;
+        const ankleTaper = smooth(0.22, 0.09, y);
+        x = sgnX * legCx + (x - sgnX * legCx) * (1 - ankleTaper * 0.09);
+      }
+
       // Slightly stronger athletic forearms/upper arms silhouette
       if (ax > 0.28 && y > 1.1 && y < 1.46) {
         const armBoost = gauss(y, 1.32, 0.12) * smooth(0.28, 0.36, ax);
         y += armBoost * 0.003;
-        z += (z >= 0 ? 1 : -1) * armBoost * 0.0042;
+        z += (z >= 0 ? 1 : -1) * armBoost * 0.0036;
       }
     } else {
       // Lionel Messi (Image 2): longer oval-tapered jaw, subtle 3D beard contour, prominent ears, refined nose
@@ -554,8 +586,8 @@ function getAppearanceTrait(playerId: string): AppearanceTrait {
         hairCardHighlight: '#362a23',
         hairStyle: 'ronaldo_fade',
         facialHair: 'stubble',
-        heightScale: 1.19,
-        buildScale: 1.18,
+        heightScale: 1.16, // Tall 1.87m athletic footballer frame
+        buildScale: 1.07, // Lean sculpted physique — legs stay naturally proportional!
         wristTape: true,
       };
     case 'messi':
@@ -567,7 +599,7 @@ function getAppearanceTrait(playerId: string): AppearanceTrait {
         hairStyle: 'messi_swept',
         facialHair: 'messi_beard',
         heightScale: 1.05,
-        buildScale: 1.06,
+        buildScale: 1.04,
         wristTape: false,
       };
     case 'puyol':
@@ -578,8 +610,8 @@ function getAppearanceTrait(playerId: string): AppearanceTrait {
         hairCardHighlight: '#6b4d37',
         hairStyle: 'curly_mane',
         facialHair: 'stubble',
-        heightScale: 1.13,
-        buildScale: 1.16,
+        heightScale: 1.12,
+        buildScale: 1.10,
         wristTape: false,
       };
     case 'ramos':
@@ -590,8 +622,8 @@ function getAppearanceTrait(playerId: string): AppearanceTrait {
         hairCardHighlight: '#5a4130',
         hairStyle: 'headband_long',
         facialHair: 'stubble',
-        heightScale: 1.15,
-        buildScale: 1.14,
+        heightScale: 1.14,
+        buildScale: 1.08,
         wristTape: true,
       };
     case 'benzema':
@@ -602,8 +634,8 @@ function getAppearanceTrait(playerId: string): AppearanceTrait {
         hairCardHighlight: '#3b3029',
         hairStyle: 'buzz',
         facialHair: 'full_beard',
-        heightScale: 1.15,
-        buildScale: 1.16,
+        heightScale: 1.14,
+        buildScale: 1.10,
         wristTape: true,
       };
     case 'iniesta':
@@ -615,7 +647,7 @@ function getAppearanceTrait(playerId: string): AppearanceTrait {
         hairStyle: 'short',
         facialHair: 'none',
         heightScale: 1.07,
-        buildScale: 1.06,
+        buildScale: 1.04,
         wristTape: false,
       };
     case 'xavi':
@@ -627,7 +659,7 @@ function getAppearanceTrait(playerId: string): AppearanceTrait {
         hairStyle: 'short',
         facialHair: 'stubble',
         heightScale: 1.07,
-        buildScale: 1.06,
+        buildScale: 1.04,
         wristTape: false,
       };
     case 'casillas':
@@ -639,22 +671,39 @@ function getAppearanceTrait(playerId: string): AppearanceTrait {
         hairCardHighlight: '#4f3b2f',
         hairStyle: 'short',
         facialHair: 'stubble',
-        heightScale: 1.16,
-        buildScale: 1.15,
+        heightScale: 1.15,
+        buildScale: 1.09,
         wristTape: false,
       };
-    default:
+    default: {
+      // Deterministic realistic appearance variety across all 80 club players & referee
+      let hash = 0;
+      for (let i = 0; i < playerId.length; i++) {
+        hash = ((hash << 5) - hash + playerId.charCodeAt(i)) | 0;
+      }
+      const absH = Math.abs(hash);
+      const skins = ['#e6be9d', '#daa47a', '#c98d62', '#8f5d3e', '#ad7651', '#ebd0b7', '#d8a178', '#e1b18a'];
+      const hairs = [
+        ['#1e1714', '#14100e', '#3a2c24'],
+        ['#3c2b20', '#241913', '#5c4130'],
+        ['#5a4232', '#33241c', '#7c5d47'],
+        ['#151416', '#0e0e10', '#2c2b30'],
+      ];
+      const hPick = hairs[absH % hairs.length];
+      const fHair: AppearanceTrait['facialHair'] =
+        playerId === 'referee' ? 'stubble' : absH % 5 === 0 ? 'full_beard' : absH % 2 === 0 ? 'stubble' : 'none';
       return {
-        skin: '#e1b18a',
-        hairTint: '#47362a',
-        hairCardBase: '#221914',
-        hairCardHighlight: '#4f3c30',
-        hairStyle: 'short',
-        facialHair: 'none',
-        heightScale: 1.13,
-        buildScale: 1.11,
-        wristTape: false,
+        skin: playerId === 'referee' ? '#e1b18a' : skins[absH % skins.length],
+        hairTint: hPick[0],
+        hairCardBase: hPick[1],
+        hairCardHighlight: hPick[2],
+        hairStyle: absH % 4 === 0 ? 'buzz' : absH % 6 === 1 ? 'curly_mane' : 'short',
+        facialHair: fHair,
+        heightScale: playerId === 'referee' ? 1.12 : 1.08 + ((absH % 8) * 0.01),
+        buildScale: playerId === 'referee' ? 1.06 : 1.04 + ((absH % 5) * 0.012),
+        wristTape: absH % 7 === 0,
       };
+    }
   }
 }
 
@@ -1117,9 +1166,34 @@ function createBodySkinTexture(
     ctx.fillRect(148, 754, 168, 28);
     ctx.globalAlpha = 1;
   } else {
-    // Clean natural eyebrows aligned accurately for all other players
-    paintEyebrow(548, 480, 8, 9.5, trait.hairCardBase, trait.hairCardHighlight, 110);
-    paintEyebrow(610, 678, 8, 9.5, trait.hairCardBase, trait.hairCardHighlight, 110);
+    // Crisp high-detail pores, eyelid depth, nose contour & eyebrows for ALL players and referee
+    for (let i = 0; i < 650; i++) {
+      const px = 120 + rng() * 340;
+      const py = 380 + rng() * 400;
+      if (Math.abs(px - 235) < 18 && (Math.abs(py - 511) < 22 || Math.abs(py - 648) < 22)) continue;
+      if (Math.abs(px - 347) < 12 && Math.abs(py - FCY) < 42) continue;
+      ctx.fillStyle = rng() > 0.5 ? 'rgba(118, 58, 34, 0.055)' : 'rgba(255, 228, 204, 0.045)';
+      ctx.fillRect(px, py, 1.3, 1.3);
+    }
+    // Crisp subtle upper eyelid lash line + nose bridge side shading
+    [
+      [235, 511],
+      [235, 648],
+    ].forEach(([ex, ey]) => {
+      ctx.strokeStyle = 'rgba(38, 20, 14, 0.55)';
+      ctx.lineWidth = 3.0;
+      ctx.beginPath();
+      ctx.moveTo(ex - 11, ey - 17);
+      ctx.quadraticCurveTo(ex - 14, ey, ex - 11, ey + 17);
+      ctx.stroke();
+    });
+    ctx.fillStyle = 'rgba(104, 52, 28, 0.11)';
+    ctx.fillRect(228, FCY - 21, 70, 8);
+    ctx.fillRect(228, FCY + 13, 70, 8);
+
+    // Clean natural directional eyebrows aligned accurately for all players & referee
+    paintEyebrow(548, 478, 9, 10.5, trait.hairCardBase, trait.hairCardHighlight, 165);
+    paintEyebrow(610, 680, 9, 10.5, trait.hairCardBase, trait.hairCardHighlight, 165);
 
     if (trait.facialHair === 'full_beard') {
       const grad = ctx.createRadialGradient(420, FCY, 24, 412, FCY, 140);
@@ -1138,11 +1212,11 @@ function createBodySkinTexture(
       ctx.globalAlpha = 1;
     } else if (trait.facialHair === 'stubble') {
       ctx.fillStyle = trait.hairCardBase;
-      for (let s = 0; s < 260; s++) {
-        const bx = 370 + rng() * 92;
-        const by = 435 + rng() * 288;
-        ctx.globalAlpha = 0.12 + rng() * 0.16;
-        ctx.fillRect(bx, by, 2.2, 2.2);
+      for (let s = 0; s < 380; s++) {
+        const bx = 368 + rng() * 94;
+        const by = 428 + rng() * 302;
+        ctx.globalAlpha = 0.11 + rng() * 0.14;
+        ctx.fillRect(bx, by, 1.8, 2.0);
       }
       ctx.globalAlpha = 1;
     }
@@ -1505,6 +1579,52 @@ function createKitShirtTexture(
   ctx.fillStyle = 'rgba(0, 0, 0, 0.032)';
   for (let y = 0; y < size; y += 8) {
     ctx.fillRect(0, y, size, 3);
+  }
+
+  // Realistic double-stitched jersey hem & raglan shoulder seam accents
+  ctx.strokeStyle = app.playerId === 'referee' ? 'rgba(250, 204, 21, 0.25)' : 'rgba(255, 255, 255, 0.14)';
+  ctx.lineWidth = 4;
+  ctx.setLineDash([12, 8]);
+  ctx.beginPath();
+  ctx.moveTo(0, size - 26);
+  ctx.lineTo(size, size - 26);
+  ctx.moveTo(0, size - 42);
+  ctx.lineTo(size, size - 42);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Authentic Referee shirt detailing: twin stitched chest pockets, flap seams, button placket & official badge
+  if (app.playerId === 'referee') {
+    const fCx = 1260;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+    ctx.lineWidth = 6;
+    // Left & right breast pocket outlines + button flaps
+    [fCx - 165, fCx + 55].forEach((px) => {
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.45)';
+      ctx.fillRect(px, 600, 110, 130);
+      ctx.strokeRect(px, 600, 110, 130);
+      ctx.beginPath();
+      ctx.moveTo(px, 636);
+      ctx.lineTo(px + 110, 636);
+      ctx.stroke();
+    });
+    // Button placket down center front
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.34)';
+    ctx.lineWidth = 8;
+    ctx.beginPath();
+    ctx.moveTo(fCx, 430);
+    ctx.lineTo(fCx, 590);
+    ctx.stroke();
+    // Official circular gold referee crest
+    ctx.fillStyle = '#facc15';
+    ctx.beginPath();
+    ctx.arc(fCx + 110, 675, 24, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#0f172a';
+    ctx.font = '900 13px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('REF', fCx + 110, 675);
   }
 
   // Blend authentic GLB fabric folds, collar creases & ambient occlusion
@@ -2028,49 +2148,31 @@ export function createFootballerRig(
     isStar
   );
 
-  // Use rich Physical PBR (subsurface skin sheen + light athletic sweat specular + woven jersey sheen) ONLY for Ronaldo & Messi
-  const bodyMat = isStar
-    ? new THREE.MeshPhysicalMaterial({
-        map: bodyTex,
-        normalMap: skinNormalTex,
-        normalScale: new THREE.Vector2(app.playerId === 'messi' ? 0.52 : 0.42, app.playerId === 'messi' ? 0.52 : 0.42),
-        roughness: app.playerId === 'ronaldo' ? 0.42 : 0.48,
-        metalness: 0.02,
-        sheen: 0.36,
-        sheenRoughness: 0.58,
-        sheenColor: new THREE.Color(app.playerId === 'messi' ? '#ffcdb8' : '#f5c09e'),
-        clearcoat: 0.14,
-        clearcoatRoughness: 0.34,
-        envMapIntensity: 0.9,
-      })
-    : new THREE.MeshStandardMaterial({
-        map: bodyTex,
-        normalMap: skinNormalTex,
-        normalScale: new THREE.Vector2(0.24, 0.24),
-        roughness: 0.48,
-        metalness: 0.02,
-        envMapIntensity: 0.85,
-      });
-  const shirtMat = isStar
-    ? new THREE.MeshPhysicalMaterial({
-        map: shirtTex,
-        normalMap: fabricNormalTex,
-        normalScale: new THREE.Vector2(0.46, 0.46),
-        roughness: 0.64,
-        metalness: 0.04,
-        sheen: 0.42,
-        sheenRoughness: 0.54,
-        sheenColor: new THREE.Color('#ffffff'),
-        envMapIntensity: 0.82,
-      })
-    : new THREE.MeshStandardMaterial({
-        map: shirtTex,
-        normalMap: fabricNormalTex,
-        normalScale: new THREE.Vector2(0.36, 0.36),
-        roughness: 0.68,
-        metalness: 0.04,
-        envMapIntensity: 0.78,
-      });
+  // AAA Physical PBR skin & woven jersey sheen across ALL players and referee (never plastic!)
+  const bodyMat = new THREE.MeshPhysicalMaterial({
+    map: bodyTex,
+    normalMap: skinNormalTex,
+    normalScale: new THREE.Vector2(app.playerId === 'messi' ? 0.52 : isStar ? 0.42 : 0.30, app.playerId === 'messi' ? 0.52 : isStar ? 0.42 : 0.30),
+    roughness: app.playerId === 'ronaldo' ? 0.42 : 0.48,
+    metalness: 0.02,
+    sheen: isStar ? 0.36 : 0.24,
+    sheenRoughness: 0.58,
+    sheenColor: new THREE.Color(app.playerId === 'messi' ? '#ffcdb8' : '#f5c09e'),
+    clearcoat: isStar ? 0.14 : 0.08,
+    clearcoatRoughness: 0.34,
+    envMapIntensity: 0.9,
+  });
+  const shirtMat = new THREE.MeshPhysicalMaterial({
+    map: shirtTex,
+    normalMap: fabricNormalTex,
+    normalScale: new THREE.Vector2(isStar ? 0.48 : 0.42, isStar ? 0.48 : 0.42),
+    roughness: 0.65,
+    metalness: 0.04,
+    sheen: 0.38,
+    sheenRoughness: 0.54,
+    sheenColor: new THREE.Color('#ffffff'),
+    envMapIntensity: 0.82,
+  });
   const shortsMat = new THREE.MeshStandardMaterial({
     map: shortsTex,
     normalMap: fabricNormalTex,
@@ -3061,47 +3163,64 @@ export function animatePlayerRig(rig: PlayerRig, anim: AnimationInput) {
     const style = anim.shotStyle ?? 'normal';
 
     if (style === 'bicycle') {
-      // Iconic Overhead Bicycle Kick: soaring jump + inverted back-arch + vertical scissoring strike!
-      rig.modelGroup.position.y = 0.25 + arc * 1.18;
-      rig.modelGroup.rotation.x = -arc * 2.15;
-      rotateParentSpace(b.spine, _axisX, -arc * 0.45);
-      rotateParentSpace(b.leftUpLeg, _axisX, -arc * 0.85);
-      rotateParentSpace(b.rightUpLeg, _axisX, -arc * 1.78 + p * 0.4);
-      rotateParentSpace(b.rightLeg, _axisX, 0.15);
-      rotateParentSpace(b.leftShoulder, _axisZ, arc * 0.75);
-      rotateParentSpace(b.rightShoulder, _axisZ, -arc * 0.75);
+      // Iconic CR7 Overhead Bicycle Kick: explosive takeoff coil -> suspended inverted arch -> crisp scissoring strike!
+      const takeoff = Math.sin(clampVal(p / 0.28, 0, 1) * Math.PI * 0.5);
+      const strike = Math.sin(clampVal((p - 0.18) / 0.56, 0, 1) * Math.PI);
+      rig.modelGroup.position.y = 0.22 + arc * 1.24;
+      rig.modelGroup.rotation.x = -arc * 2.28;
+      rig.modelGroup.rotation.z = strike * 0.14;
+      rotateParentSpace(b.spine, _axisX, -arc * 0.48);
+      rotateParentSpace(b.spine2, _axisY, strike * 0.22);
+      rotateParentSpace(b.head, _axisX, -arc * 0.28);
+      // Chamber non-kicking left leg, snap full-extension right strike leg overhead
+      rotateParentSpace(b.leftUpLeg, _axisX, -arc * 0.92 + takeoff * 0.18);
+      rotateParentSpace(b.leftLeg, _axisX, 0.55 * arc);
+      rotateParentSpace(b.rightUpLeg, _axisX, -strike * 1.92 + (1 - strike) * -0.45);
+      rotateParentSpace(b.rightLeg, _axisX, 0.22 * (1 - strike));
+      rotateParentSpace(b.leftShoulder, _axisZ, arc * 0.86);
+      rotateParentSpace(b.rightShoulder, _axisZ, -arc * 0.86);
+      rotateParentSpace(b.leftForeArm, _axisX, -0.38 * arc);
+      rotateParentSpace(b.rightForeArm, _axisX, -0.38 * arc);
       return;
     } else if (style === 'scissor') {
       // Acrobatic Side-Scissor Volley
-      rig.modelGroup.position.y = 0.15 + arc * 0.78;
-      rig.modelGroup.rotation.z = arc * 0.96;
-      rig.modelGroup.rotation.x = -arc * 0.65;
-      rotateParentSpace(b.rightUpLeg, _axisX, -arc * 1.32);
+      rig.modelGroup.position.y = 0.15 + arc * 0.82;
+      rig.modelGroup.rotation.z = arc * 0.98;
+      rig.modelGroup.rotation.x = -arc * 0.68;
+      rotateParentSpace(b.rightUpLeg, _axisX, -arc * 1.38);
       rotateParentSpace(b.rightUpLeg, _axisZ, arc * 0.52);
-      rotateParentSpace(b.leftShoulder, _axisZ, arc * 0.85);
-      rotateParentSpace(b.rightShoulder, _axisZ, -arc * 0.6);
+      rotateParentSpace(b.rightLeg, _axisX, 0.12);
+      rotateParentSpace(b.leftShoulder, _axisZ, arc * 0.88);
+      rotateParentSpace(b.rightShoulder, _axisZ, -arc * 0.64);
       return;
     } else if (style === 'volley') {
       // First-Time Mid-Air Volley
-      rig.modelGroup.position.y = arc * 0.46;
-      rig.modelGroup.rotation.z = arc * 0.42;
-      rotateParentSpace(b.spine2, _axisY, arc * 0.38);
-      rotateParentSpace(b.rightUpLeg, _axisX, -arc * 1.15);
-      rotateParentSpace(b.leftShoulder, _axisZ, arc * 0.52);
+      rig.modelGroup.position.y = arc * 0.48;
+      rig.modelGroup.rotation.z = arc * 0.44;
+      rotateParentSpace(b.spine2, _axisY, arc * 0.42);
+      rotateParentSpace(b.rightUpLeg, _axisX, -arc * 1.22);
+      rotateParentSpace(b.rightLeg, _axisX, (1 - p) * 0.42);
+      rotateParentSpace(b.leftShoulder, _axisZ, arc * 0.56);
       return;
     } else if (style === 'power' || style === 'knuckle' || style === 'curve') {
-      // Signature Ronaldo Tomahawk / Knuckleball / Whipped Curler
-      rig.modelGroup.rotation.z = -arc * 0.28;
-      rotateParentSpace(b.spine2, _axisX, -arc * 0.18);
-      rotateParentSpace(b.leftShoulder, _axisZ, arc * 0.62);
-      rotateParentSpace(b.rightShoulder, _axisZ, -arc * 0.44);
-      rotateParentSpace(b.rightUpLeg, _axisX, p < 0.45 ? 0.48 : -0.82 * arc);
+      // Signature Ronaldo Tomahawk / Knuckleball / Whipped Curler with wind-up & snapping knee extension
+      const windup = p < 0.36 ? Math.sin((p / 0.36) * Math.PI * 0.5) : Math.max(0, 1 - (p - 0.36) / 0.2);
+      const follow = p >= 0.32 ? Math.sin(clampVal((p - 0.32) / 0.68, 0, 1) * Math.PI) : 0;
+      rig.modelGroup.rotation.z = -arc * (isRonaldo ? 0.32 : 0.26);
+      rotateParentSpace(b.spine2, _axisX, -follow * 0.22 + windup * 0.1);
+      rotateParentSpace(b.spine2, _axisY, follow * 0.32 - windup * 0.28);
+      rotateParentSpace(b.leftShoulder, _axisZ, arc * 0.72);
+      rotateParentSpace(b.leftShoulder, _axisX, -follow * 0.25);
+      rotateParentSpace(b.rightShoulder, _axisZ, -arc * 0.48);
+      rotateParentSpace(b.rightUpLeg, _axisX, windup * 0.58 - follow * 0.96);
+      rotateParentSpace(b.rightLeg, _axisX, windup * 0.72 - follow * 0.12);
       return;
     } else if (style === 'chip') {
       // Delicate Lobbed Chip Follow-Through
       rig.modelGroup.position.y = arc * 0.12;
-      rotateParentSpace(b.spine2, _axisX, -arc * 0.12);
-      rotateParentSpace(b.rightUpLeg, _axisX, -arc * 0.62);
+      rotateParentSpace(b.spine2, _axisX, -arc * 0.14);
+      rotateParentSpace(b.rightUpLeg, _axisX, -arc * 0.68);
+      rotateParentSpace(b.rightLeg, _axisX, 0.22 * (1 - p));
       return;
     }
   }
@@ -3115,12 +3234,18 @@ export function animatePlayerRig(rig: PlayerRig, anim: AnimationInput) {
   }
 
   if ((anim.headerTimer ?? 0) > 0) {
-    const p = 1 - (anim.headerTimer ?? 0) / 0.46;
-    const leap = Math.sin(clampVal(p, 0, 1) * Math.PI) * (isRonaldo ? 0.92 : 0.58);
+    const p = clampVal(1 - (anim.headerTimer ?? 0) / 0.46, 0, 1);
+    const arcH = Math.sin(p * Math.PI);
+    const leap = arcH * (isRonaldo ? 1.02 : 0.62);
     rig.modelGroup.position.y = leap;
-    rotateParentSpace(b.spine2, _axisX, Math.sin(clampVal(p, 0, 1) * Math.PI) * -0.24);
-    rotateParentSpace(b.leftShoulder, _axisZ, Math.sin(clampVal(p, 0, 1) * Math.PI) * 0.45);
-    rotateParentSpace(b.rightShoulder, _axisZ, -Math.sin(clampVal(p, 0, 1) * Math.PI) * 0.45);
+    // Explosive CR7 hang-time coil: arched chest -> snapping forehead strike -> tucked athletic trail legs
+    rotateParentSpace(b.spine2, _axisX, p < 0.48 ? -arcH * 0.34 : arcH * 0.22);
+    rotateParentSpace(b.head, _axisX, p < 0.48 ? -0.18 * arcH : 0.28 * arcH);
+    rotateParentSpace(b.leftUpLeg, _axisX, -0.35 * arcH);
+    rotateParentSpace(b.leftLeg, _axisX, 0.65 * arcH);
+    rotateParentSpace(b.rightLeg, _axisX, 0.48 * arcH);
+    rotateParentSpace(b.leftShoulder, _axisZ, arcH * 0.58);
+    rotateParentSpace(b.rightShoulder, _axisZ, -arcH * 0.58);
     return;
   }
 
@@ -3301,14 +3426,22 @@ export function animatePlayerRig(rig: PlayerRig, anim: AnimationInput) {
       rotateParentSpace(b.head, _axisY, clampVal(anim.lookAtAngle, -0.72, 0.72));
     }
     if (isRonaldo) {
-      // Signature CR7 athletic upright chest, crisp pumping sprinter arms & intense gaze
-      rotateParentSpace(b.spine2, _axisX, anim.isSprinting ? -0.16 : -0.1);
-      rotateParentSpace(b.head, _axisX, anim.isSprinting ? 0.09 : 0.04);
-      const pump = Math.sin(anim.elapsed * (anim.isSprinting ? 14 : 9) + anim.phaseOffset) * 0.12;
-      rotateParentSpace(b.leftShoulder, _axisZ, 0.08);
-      rotateParentSpace(b.rightShoulder, _axisZ, -0.08);
-      rotateParentSpace(b.leftForeArm, _axisX, -0.18 + pump);
-      rotateParentSpace(b.rightForeArm, _axisX, -0.18 - pump);
+      // Signature CR7 athletic upright chest, crisp pumping sprinter arms, knee drive & focused gaze
+      const strideRate = anim.isSprinting ? 14.2 : 9.2;
+      const stride = Math.sin(anim.elapsed * strideRate + anim.phaseOffset);
+      rotateParentSpace(b.spine2, _axisX, anim.isSprinting ? -0.14 : -0.09);
+      rotateParentSpace(b.spine2, _axisY, stride * (anim.isSprinting ? 0.08 : 0.04));
+      rotateParentSpace(b.head, _axisX, anim.isSprinting ? 0.08 : 0.04);
+      rotateParentSpace(b.leftShoulder, _axisZ, 0.09);
+      rotateParentSpace(b.rightShoulder, _axisZ, -0.09);
+      rotateParentSpace(b.leftShoulder, _axisX, -stride * (anim.isSprinting ? 0.28 : 0.14));
+      rotateParentSpace(b.rightShoulder, _axisX, stride * (anim.isSprinting ? 0.28 : 0.14));
+      rotateParentSpace(b.leftForeArm, _axisX, -0.28 + stride * 0.14);
+      rotateParentSpace(b.rightForeArm, _axisX, -0.28 - stride * 0.14);
+      // Slight athletic high-knee sprint lift (never stiff or sluggish)
+      if (anim.isSprinting) {
+        rig.modelGroup.position.y += Math.abs(stride) * 0.035;
+      }
     } else if (isMessi) {
       // Signature Messi compact low center-of-gravity lean, tucked balancing arms & rapid dribble sway
       rotateParentSpace(b.spine2, _axisX, 0.16);

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { CareerMode } from './components/CareerMode';
 import { LandscapeGuardOverlay } from './components/LandscapeGuardOverlay';
+import { LaunchGate } from './components/LaunchGate';
 import { MainMenu } from './components/MainMenu';
 import { MatchEngine } from './components/MatchEngine';
 import { PlayerSelection } from './components/PlayerSelection';
@@ -56,7 +57,7 @@ function loadStored<T>(key: string, fallback: T): T {
   }
 }
 
-export default function App() {
+function IKFCGameApp() {
   const [screen, setScreen] = useState<ScreenId>('MAIN_MENU');
   const [bgImgErr, setBgImgErr] = useState(false);
 
@@ -471,5 +472,13 @@ export default function App() {
         onRetryLock={() => tryLockLandscape(true)}
       />
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <LaunchGate>
+      <IKFCGameApp />
+    </LaunchGate>
   );
 }
