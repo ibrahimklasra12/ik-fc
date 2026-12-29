@@ -698,8 +698,8 @@ export function buildStadium3D(
   keyLight.shadow.camera.right = 34;
   keyLight.shadow.camera.top = 28;
   keyLight.shadow.camera.bottom = -28;
-  keyLight.shadow.bias = -0.00035;
-  keyLight.shadow.normalBias = 0.02;
+  keyLight.shadow.bias = -0.0008;
+  keyLight.shadow.normalBias = 0.055;
   group.add(keyLight);
   group.add(keyLight.target);
 
@@ -742,13 +742,16 @@ export function buildStadium3D(
   const grassUniforms = { uGrassTime: { value: 0 } };
   if (!isSoftwareGl && graphicsQuality !== 'low') {
     const tuftCount =
-      graphicsQuality === 'medium' ? 1600 : graphicsQuality === 'high' ? 3200 : graphicsQuality === 'ultra' ? 6000 : 2800;
+      graphicsQuality === 'medium' ? 1100 : graphicsQuality === 'high' ? 2100 : graphicsQuality === 'ultra' ? 3600 : 1850;
     const tuftGeo = createGrassTuftGeometry();
     const tuftMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      roughness: 0.76,
+      roughness: 0.78,
       metalness: 0.02,
       side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
     });
     tuftMat.customProgramCacheKey = () => 'grass-tuft-wind-v1';
     tuftMat.onBeforeCompile = (shader) => {

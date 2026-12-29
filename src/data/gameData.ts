@@ -451,6 +451,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   slowMoReplayEnabled: true,
   soundEnabled: true,
   masterVolume: 0.85,
+  musicEnabled: true,
   musicVolume: 0.55,
   replayAnnouncerEnabled: true,
   touchControlsMode: 'always_on',

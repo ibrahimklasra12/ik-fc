@@ -115,6 +115,7 @@ export interface GameSettings {
   slowMoReplayEnabled: boolean;
   soundEnabled: boolean;
   masterVolume: number;
+  musicEnabled: boolean;
   musicVolume: number;
   replayAnnouncerEnabled: boolean;
   touchControlsMode: 'auto' | 'always_on' | 'off';

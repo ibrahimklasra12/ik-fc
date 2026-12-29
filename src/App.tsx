@@ -87,12 +87,16 @@ function IKFCGameApp() {
     dismissUpdateNotice,
   } = usePWAInstall();
 
-  const [settings, setSettings] = useState<GameSettings>(() => ({
-    ...loadStored(SETTINGS_STORAGE_KEY, DEFAULT_SETTINGS),
-    // Manual player switching enforced as default behavior
-    switchMode: 'manual_only',
-    autoPlayerControl: false,
-  }));
+  const [settings, setSettings] = useState<GameSettings>(() => {
+    const loaded = loadStored(SETTINGS_STORAGE_KEY, DEFAULT_SETTINGS);
+    return {
+      ...loaded,
+      musicEnabled: loaded.musicEnabled ?? true,
+      // Manual player switching enforced as default behavior
+      switchMode: 'manual_only',
+      autoPlayerControl: false,
+    };
+  });
   const [selection, setSelection] = useState<MatchSelection>(() => {
     const loaded = loadStored(SELECTION_STORAGE_KEY, DEFAULT_SELECTION);
     if (!CLUBS[loaded.userClub]) loaded.userClub = 'real_madrid';
@@ -126,8 +130,12 @@ function IKFCGameApp() {
     soundFx.setEnabled(settings.soundEnabled);
     soundFx.setVolume(settings.masterVolume ?? 0.85);
     soundFx.setReplayAnnouncerEnabled(settings.replayAnnouncerEnabled ?? true);
-    musicEngine.setEnabled(settings.soundEnabled);
+    const musicOn = (settings.musicEnabled ?? true) && settings.soundEnabled;
+    musicEngine.setEnabled(musicOn);
     musicEngine.setVolume(settings.musicVolume ?? 0.55);
+    if (!musicOn) {
+      musicEngine.stop();
+    }
     try {
       localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
     } catch {
@@ -135,9 +143,14 @@ function IKFCGameApp() {
     }
   }, [settings]);
 
-  // Distinct energetic tournament tracks per menu screen
+  // Distinct energetic tournament tracks per menu screen (only when musicEnabled is ON)
   useEffect(() => {
     if (screen === 'MATCH') {
+      return;
+    }
+    const musicOn = (settings.musicEnabled ?? true) && settings.soundEnabled;
+    if (!musicOn) {
+      musicEngine.stop();
       return;
     }
     if (screen === 'TEAM_SELECTION' || screen === 'PLAYER_SELECTION' || screen === 'STADIUM_SELECTION') {
@@ -145,7 +158,7 @@ function IKFCGameApp() {
     } else {
       musicEngine.playTrack('menu');
     }
-  }, [screen]);
+  }, [screen, settings.musicEnabled, settings.soundEnabled]);
 
   useEffect(() => {
     try {
@@ -225,7 +238,7 @@ function IKFCGameApp() {
   const handleToggleSound = () => {
     const next = !settings.soundEnabled;
     soundFx.setEnabled(next);
-    musicEngine.setEnabled(next);
+    musicEngine.setEnabled(next && (settings.musicEnabled ?? true));
     handleUpdateSettings({ soundEnabled: next });
     if (next) {
       soundFx.playClick();

@@ -252,13 +252,39 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               />
             </div>
 
-            <div className="rounded-md bg-dark-surface-container-low border border-dark-outline-variant p-gutter-md flex flex-col gap-2">
-              <div className="flex items-center justify-between">
-                <span className="font-label text-label-sm text-metallic-silver uppercase tracking-wider">
-                  Music Volume
-                </span>
-                <span className="font-mono text-sm text-amber-300 tabular-nums">
-                  {settings.soundEnabled ? `${Math.round((settings.musicVolume ?? 0.55) * 100)}%` : 'MUTED'}
+            <div className="rounded-md bg-dark-surface-container-low border border-amber-400/35 p-gutter-md flex flex-col gap-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-col">
+                  <span className="font-label text-label-sm text-amber-300 uppercase tracking-wider">
+                    Background Music
+                  </span>
+                  <span className="font-body text-[10px] text-dark-on-surface-variant">
+                    Funk/Phonk intro &amp; menu soundtrack
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextOn = !(settings.musicEnabled ?? true);
+                    onUpdateSettings({ musicEnabled: nextOn });
+                    soundFx.playClick();
+                  }}
+                  aria-pressed={settings.musicEnabled ?? true}
+                  className={`px-3 py-1 rounded-sm font-label text-xs font-bold uppercase cursor-pointer transition-colors shrink-0 ${
+                    (settings.musicEnabled ?? true)
+                      ? 'bg-pitch-green text-dark-on-primary-container'
+                      : 'bg-dark-surface-container-highest text-dark-on-surface-variant border border-white/15'
+                  }`}
+                >
+                  {(settings.musicEnabled ?? true) ? 'ON' : 'OFF'}
+                </button>
+              </div>
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="font-label text-metallic-silver uppercase">Music Volume</span>
+                <span className="font-mono text-amber-300 tabular-nums">
+                  {(settings.musicEnabled ?? true)
+                    ? `${Math.round((settings.musicVolume ?? 0.55) * 100)}%`
+                    : 'OFF'}
                 </span>
               </div>
               <input
@@ -268,7 +294,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 value={Math.round((settings.musicVolume ?? 0.55) * 100)}
                 onChange={(e) => {
                   const vol = Number(e.target.value) / 100;
-                  onUpdateSettings({ musicVolume: vol });
+                  onUpdateSettings({ musicVolume: vol, musicEnabled: vol > 0 });
                 }}
                 aria-label="Background Music Volume"
                 className="w-full accent-[#FACC15] cursor-pointer"
