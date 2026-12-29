@@ -44,6 +44,12 @@ import { ClubId, GameSettings, MatchCompleteReport, MatchSelection, PlayerProfil
 import { requestLandscapeOrientation } from '../hooks/useLandscapeOrientation';
 import { musicEngine } from '../utils/musicEngine';
 import { soundFx } from '../utils/soundFx';
+import {
+  ARRIVAL_ORIGIN_Z,
+  createPresentationStages,
+  DRESSING_ORIGIN_Z,
+  PresentationStagesHandle,
+} from '../three/presentationScenes';
 import { MatchCameraMode, MatchSettingsPanel } from './MatchSettingsPanel';
 
 interface MatchEngineProps {
@@ -66,6 +72,7 @@ type MatchPhase =
   | 'GOAL_CELEBRATION'
   | 'GOAL_REPLAY'
   | 'HALFTIME'
+  | 'POSTMATCH_CEREMONY'
   | 'FULLTIME';
 
 type CameraMode = MatchCameraMode;
@@ -546,6 +553,31 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
   const [matchMinute, setMatchMinute] = useState<number>(0);
   const [injuryAddedMin, setInjuryAddedMin] = useState<number>(0);
   const [introStage, setIntroStage] = useState<number>(1);
+  const [lineupFocus, setLineupFocus] = useState<{
+    name: string;
+    shortName: string;
+    number: number;
+    position: string;
+    clubName: string;
+    clubColor: string;
+    ovr: number;
+    roleLabel: string;
+  } | null>(null);
+  const [coinTossWinner, setCoinTossWinner] = useState<'user' | 'ai' | null>(null);
+  const [coinTossChoice, setCoinTossChoice] = useState<'kickoff' | 'side' | null>(null);
+  const [postMatchStage, setPostMatchStage] = useState<number>(1);
+  const [motmInfo, setMotmInfo] = useState<{
+    id: string;
+    name: string;
+    shortName: string;
+    number: number;
+    clubName: string;
+    clubColor: string;
+    goals: number;
+    assists: number;
+    rating: string;
+    team: 'user' | 'ai';
+  } | null>(null);
   const [cutawayTag, setCutawayTag] = useState<{ title: string; subtitle: string } | null>(null);
   const [hasReplaySaved, setHasReplaySaved] = useState<boolean>(false);
   const [shotCharge, setShotCharge] = useState<number>(0);
@@ -556,6 +588,36 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
   const [shotStyleToast, setShotStyleToast] = useState<string | null>(null);
   const [replayCaption, setReplayCaption] = useState<string | null>(null);
   const preSettingsPhaseRef = useRef<MatchPhase>('LIVE');
+  const stadiumHandleRef = useRef<StadiumHandle | null>(null);
+  const skipIntroToKickoffRef = useRef<(kickoffTeam?: 'user' | 'ai') => void>(() => {});
+  const computePlayerOfTheMatchRef = useRef<() => {
+    id: string;
+    name: string;
+    shortName: string;
+    number: number;
+    clubName: string;
+    clubColor: string;
+    goals: number;
+    assists: number;
+    rating: string;
+    team: 'user' | 'ai';
+  } | null>(() => null);
+  const finishPostMatchCeremonyRef = useRef<() => void>(() => {});
+  const getSimPlayerOvr = (p: SimPlayer): number => {
+    if (p.profileId === 'ronaldo' || p.profileId === 'messi') {
+      return Math.max(91, Math.round((p.pac + p.sho + p.dri + p.pas) / 4));
+    }
+    if (p.role === 'GK') {
+      return Math.min(94, Math.max(76, Math.round((p.def * 1.15 + p.pas * 0.65 + p.pac * 0.6) / 2.4)));
+    }
+    if (p.role === 'DEF') {
+      return Math.min(94, Math.max(75, Math.round((p.def * 1.3 + p.pas + p.pac + p.dri * 0.7) / 4)));
+    }
+    if (p.role === 'MID') {
+      return Math.min(94, Math.max(75, Math.round((p.pas * 1.2 + p.dri * 1.15 + p.pac + p.sho * 0.8 + p.def * 0.7) / 4.85)));
+    }
+    return Math.min(94, Math.max(75, Math.round((p.sho * 1.25 + p.dri * 1.15 + p.pac * 1.1 + p.pas * 0.8) / 4.3)));
+  };
   const [stats, setStats] = useState<MatchStats>({
     userScore: 0,
     aiScore: 0,
@@ -688,6 +750,10 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
     userMateDecisionCooldown: 0.28,
     smartSwitchCooldown: 0,
     userPassKeepControlTimer: 0,
+    coinTossWinner: 'user' as 'user' | 'ai',
+    coinTossDecided: false,
+    postMatchTime: 0,
+    motmPlayerId: '' as string,
     gkHoldTimer: 0,
     shotCamTimer: 0,
     chantCooldown: 12,
@@ -1045,14 +1111,131 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
     if (gameMode === 'free_kick_challenge') {
       setupAttackingFreeKick();
     } else {
+      const winner: 'user' | 'ai' = Math.random() < 0.65 ? 'user' : 'ai';
+      sim.coinTossWinner = winner;
+      sim.coinTossDecided = false;
+      sim.postMatchTime = 0;
+      sim.motmPlayerId = '';
+      setCoinTossWinner(winner);
+      setCoinTossChoice(null);
+      setLineupFocus(null);
+      setMotmInfo(null);
+      setPostMatchStage(1);
       sim.phase = 'INTRO';
-      sim.phaseTimer = 8.0;
+      sim.phaseTimer = 25.0;
       setIntroStage(1);
       setPhase('INTRO');
       soundFx.startAmbience();
       musicEngine.playTrack('entrance');
     }
   }, [gameMode, resetPositions, setupAttackingFreeKick]);
+
+  const skipIntroToKickoff = useCallback(
+    (kickoffTeam?: 'user' | 'ai') => {
+      const sim = simRef.current;
+      const startTeam = kickoffTeam ?? (sim.coinTossWinner === 'ai' ? 'ai' : 'user');
+      resetPositions(startTeam);
+      setLineupFocus(null);
+      setCoinTossChoice(null);
+      sim.phase = 'KICKOFF';
+      sim.phaseTimer = 1.0;
+      setPhase('KICKOFF');
+      musicEngine.stop();
+      soundFx.playWhistle(true);
+    },
+    [resetPositions]
+  );
+
+  const jumpToNextIntroStage = useCallback(() => {
+    const sim = simRef.current;
+    if (sim.phase !== 'INTRO') return;
+    const elapsed = 25.0 - Math.max(0, sim.phaseTimer);
+    if (elapsed < 4.5) sim.phaseTimer = 25.0 - 4.55;
+    else if (elapsed < 9.0) sim.phaseTimer = 25.0 - 9.05;
+    else if (elapsed < 13.5) sim.phaseTimer = 25.0 - 13.55;
+    else if (elapsed < 17.0) sim.phaseTimer = 25.0 - 17.05;
+    else if (elapsed < 21.5) sim.phaseTimer = 25.0 - 21.55;
+    else skipIntroToKickoff();
+  }, [skipIntroToKickoff]);
+
+  const handleCoinTossChoice = useCallback(
+    (choice: 'kickoff' | 'side') => {
+      soundFx.playConfirm();
+      setCoinTossChoice(choice);
+      simRef.current.coinTossDecided = true;
+      const kickoffTeam: 'user' | 'ai' = choice === 'kickoff' ? 'user' : 'ai';
+      window.setTimeout(() => {
+        if (simRef.current.phase === 'INTRO') {
+          skipIntroToKickoff(kickoffTeam);
+        }
+      }, 650);
+    },
+    [skipIntroToKickoff]
+  );
+
+  const computePlayerOfTheMatch = useCallback(() => {
+    const sim = simRef.current;
+    let bestPlayer = sim.players[0];
+    let bestScore = -1;
+    let bestGoals = 0;
+    let bestAssists = 0;
+    for (const p of sim.players) {
+      if (p.sentOff) continue;
+      const g = sim.goalsByProfileId[p.profileId] ?? 0;
+      const a = sim.assistsByProfileId[p.profileId] ?? 0;
+      const teamBonus =
+        (p.team === 'user' && sim.stats.userScore > sim.stats.aiScore) ||
+        (p.team === 'ai' && sim.stats.aiScore > sim.stats.userScore)
+          ? 2.2
+          : 0.4;
+      const starBonus = p.profileId === 'ronaldo' || p.profileId === 'messi' ? 0.65 : 0;
+      const roleBonus = p.role === 'GK' ? 0.35 : p.role === 'FWD' ? 0.25 : 0.15;
+      const score = g * 5.0 + a * 3.0 + teamBonus + starBonus + roleBonus + (getSimPlayerOvr(p) - 80) * 0.08;
+      if (score > bestScore) {
+        bestScore = score;
+        bestPlayer = p;
+        bestGoals = g;
+        bestAssists = a;
+      }
+    }
+    if (!bestPlayer) return null;
+    const rawRating = Math.min(9.9, Math.max(7.2, 7.1 + bestGoals * 0.9 + bestAssists * 0.55 + (bestScore > 5 ? 0.6 : 0.2)));
+    const club = bestPlayer.team === 'user' ? userClub : aiClub;
+    return {
+      id: bestPlayer.id,
+      name: bestPlayer.name,
+      shortName: bestPlayer.shortName,
+      number: bestPlayer.number,
+      clubName: bestPlayer.team === 'user' ? userClub.name : aiDisplayName,
+      clubColor: club.colors.homePrimary,
+      goals: bestGoals,
+      assists: bestAssists,
+      rating: rawRating.toFixed(1),
+      team: bestPlayer.team,
+    };
+  }, [aiClub, aiDisplayName, userClub]);
+
+  const finishPostMatchCeremony = useCallback(() => {
+    const sim = simRef.current;
+    stadiumHandleRef.current?.clearGoalCelebration();
+    sim.phase = 'FULLTIME';
+    setPhase('FULLTIME');
+    setStats({ ...sim.stats });
+  }, []);
+
+  const handleWatchCeremonyAgain = useCallback(() => {
+    const sim = simRef.current;
+    sim.postMatchTime = 0;
+    sim.phase = 'POSTMATCH_CEREMONY';
+    setPostMatchStage(1);
+    setPhase('POSTMATCH_CEREMONY');
+    soundFx.setCrowdExcitement(0.8);
+    soundFx.playCelebrationSurge();
+  }, []);
+
+  skipIntroToKickoffRef.current = skipIntroToKickoff;
+  computePlayerOfTheMatchRef.current = computePlayerOfTheMatch;
+  finishPostMatchCeremonyRef.current = finishPostMatchCeremony;
 
   const handleWatchInstantReplay = useCallback(() => {
     const sim = simRef.current;
@@ -1685,6 +1868,13 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
       userClub,
       aiClub
     );
+    stadiumHandleRef.current = stadiumHandle;
+    const presentationStages: PresentationStagesHandle = createPresentationStages(
+      scene,
+      userClub,
+      aiClub,
+      maxAnisotropy
+    );
     const ballRig: BallRig = createMatchBall(maxAnisotropy);
     scene.add(ballRig.group);
 
@@ -2032,30 +2222,78 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
 
       if (sim.phase === 'PAUSED' || sim.phase === 'FULLTIME') return;
 
+      if (sim.phase === 'POSTMATCH_CEREMONY') {
+        sim.postMatchTime += dt;
+        sim.simTime += dt;
+        const pStage = sim.postMatchTime < 3.4 ? 1 : sim.postMatchTime < 6.2 ? 2 : 3;
+        if (sim.frameCounter % 8 === 0) {
+          setPostMatchStage(pStage);
+        }
+        sim.frameCounter += 1;
+        if (sim.postMatchTime >= 8.9) {
+          finishPostMatchCeremonyRef.current();
+        }
+        return;
+      }
+
       if (sim.phase === 'INTRO') {
         sim.phaseTimer -= dt;
         sim.simTime += dt;
-        const elapsedIntro = 8.0 - Math.max(0, sim.phaseTimer);
-        const stage = elapsedIntro < 2.2 ? 1 : elapsedIntro < 4.2 ? 2 : elapsedIntro < 6.2 ? 3 : 4;
-        if (sim.frameCounter % 8 === 0) {
+        const elapsedIntro = 25.0 - Math.max(0, sim.phaseTimer);
+        const stage =
+          elapsedIntro < 4.5
+            ? 1
+            : elapsedIntro < 9.0
+            ? 2
+            : elapsedIntro < 13.5
+            ? 3
+            : elapsedIntro < 17.0
+            ? 4
+            : elapsedIntro < 21.5
+            ? 5
+            : 6;
+        if (sim.frameCounter % 6 === 0) {
           setIntroStage(stage);
+          if (stage === 5) {
+            const sub = (elapsedIntro - 17.0) / 4.5;
+            const userList = sim.players.filter((pl) => pl.team === 'user');
+            const aiList = sim.players.filter((pl) => pl.team === 'ai');
+            const spotlightSeq = [
+              { p: userList.find((x) => x.profileId === selection.captainId) ?? userList[0], role: 'HOME CAPTAIN', club: userClub.name, col: userClub.colors.homePrimary },
+              { p: userList.find((x) => x.role === 'FWD') ?? userList[userList.length - 1], role: 'STAR FORWARD', club: userClub.name, col: userClub.colors.homePrimary },
+              { p: aiList.find((x) => x.profileId === 'messi' || x.profileId === 'ronaldo') ?? aiList[0], role: 'AWAY CAPTAIN', club: aiDisplayName, col: aiClub.colors.homePrimary },
+              { p: aiList.find((x) => x.role === 'GK') ?? aiList[1], role: 'GOALKEEPER', club: aiDisplayName, col: aiClub.colors.homePrimary },
+            ].filter((x) => Boolean(x.p));
+            const sIdx = Math.min(spotlightSeq.length - 1, Math.floor(sub * spotlightSeq.length));
+            const entry = spotlightSeq[sIdx];
+            if (entry?.p) {
+              setLineupFocus({
+                name: entry.p.name,
+                shortName: entry.p.shortName,
+                number: entry.p.number,
+                position: entry.p.role,
+                clubName: entry.club,
+                clubColor: entry.col,
+                ovr: getSimPlayerOvr(entry.p),
+                roleLabel: entry.role,
+              });
+            }
+          } else {
+            setLineupFocus(null);
+          }
         }
         sim.frameCounter += 1;
-        if (stage === 4 && sim.phaseTimer < 0.7 && sim.refSignal !== 'whistle') {
+
+        if (stage === 6 && sim.phaseTimer < 0.7 && sim.refSignal !== 'whistle') {
           sim.refSignal = 'whistle';
           sim.refSignalTimer = 0.7;
           soundFx.playWhistle(true);
-        } else if (stage === 4 && sim.phaseTimer >= 0.7) {
+        } else if (stage === 6 && sim.phaseTimer >= 0.7) {
           sim.refSignal = 'coin_toss';
           sim.refSignalTimer = 1.0;
         }
         if (sim.phaseTimer <= 0) {
-          resetPositions('user');
-          sim.phase = 'KICKOFF';
-          sim.phaseTimer = 1.1;
-          setPhase('KICKOFF');
-          musicEngine.stop();
-          soundFx.playWhistle(true);
+          skipIntroToKickoffRef.current(sim.coinTossWinner === 'ai' ? 'ai' : 'user');
         }
         return;
       }
@@ -2296,10 +2534,22 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
           soundFx.playPeriodWhistle(false);
           return;
         } else {
-          sim.phase = 'FULLTIME';
-          setPhase('FULLTIME');
+          const motm = computePlayerOfTheMatchRef.current();
+          sim.motmPlayerId = motm?.id ?? '';
+          setMotmInfo(motm);
+          sim.postMatchTime = 0;
+          sim.phase = 'POSTMATCH_CEREMONY';
+          setPostMatchStage(1);
+          setPhase('POSTMATCH_CEREMONY');
           setStats({ ...sim.stats });
           soundFx.playPeriodWhistle(true);
+          soundFx.setCrowdExcitement(0.88);
+          soundFx.playCelebrationSurge();
+          if (sim.stats.userScore > sim.stats.aiScore) {
+            stadiumHandleRef.current?.triggerGoalCelebration('user', 0, 0, 6.0, true);
+          } else if (sim.stats.aiScore > sim.stats.userScore) {
+            stadiumHandleRef.current?.triggerGoalCelebration('ai', 0, 0, 6.0, true);
+          }
           if (!sim.fullTimeReported) {
             sim.fullTimeReported = true;
             onMatchComplete?.({
@@ -3769,7 +4019,34 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
         shirtCloth.deactivate();
       }
 
-      const elapsedIntro = sim.phase === 'INTRO' ? 8.0 - Math.max(0, sim.phaseTimer) : 0;
+      const elapsedIntro = sim.phase === 'INTRO' ? 25.0 - Math.max(0, sim.phaseTimer) : 0;
+      const userWonMatch = sim.stats.userScore > sim.stats.aiScore;
+      const isDrawMatch = sim.stats.userScore === sim.stats.aiScore;
+
+      // Toggle isolated off-pitch 3D presentation stages (zero overhead during live play)
+      if (sim.phase === 'INTRO') {
+        if (elapsedIntro < 4.5) {
+          presentationStages.setVisibleStage('arrival');
+          presentationStages.updateArrival(elapsedIntro, elapsed);
+        } else if (elapsedIntro < 9.0) {
+          presentationStages.setVisibleStage('dressing');
+          presentationStages.updateDressingRoom(elapsedIntro - 4.5, elapsed);
+        } else if (elapsedIntro >= 21.5) {
+          presentationStages.setVisibleStage('coin');
+          presentationStages.updateCoinToss(elapsedIntro - 21.5, sim.coinTossWinner === 'user');
+        } else {
+          presentationStages.setVisibleStage('none');
+        }
+      } else if (sim.phase === 'POSTMATCH_CEREMONY') {
+        if (sim.postMatchTime < 3.4) {
+          presentationStages.setVisibleStage('post_managers');
+          presentationStages.updatePostMatchManagers(sim.postMatchTime, elapsed, userWonMatch, isDrawMatch);
+        } else {
+          presentationStages.setVisibleStage('none');
+        }
+      } else {
+        presentationStages.setVisibleStage('none');
+      }
 
       sim.players.forEach((p, idx) => {
         const rig = playerRigMap.get(p.id);
@@ -3785,40 +4062,117 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
         let pyaw = rp ? rp.yaw : p.yaw;
         let pspeed = rp ? rp.speed : Math.hypot(p.vx, p.vz);
         let overrideCeleb: CelebrationType | null = null;
+        let introExpression: FacialExpression | null = null;
 
         if (sim.phase === 'INTRO') {
           const teamPlayers = sim.players.filter((pl) => pl.team === p.team);
           const teamIdx = teamPlayers.indexOf(p);
           const sideSign = p.team === 'user' ? -1 : 1;
-          if (elapsedIntro < 4.2) {
-            // Walkout columns emerging from North Tunnel (-39 -> -6)
-            const walkProg = clamp((elapsedIntro - 1.5) / 2.7, 0, 1);
+          const isCap =
+            (p.team === 'user' && p.profileId === selection.captainId) ||
+            (p.team === 'ai' && (p.profileId === 'messi' || p.profileId === 'ronaldo' || teamIdx === 0));
+
+          if (elapsedIntro < 9.0) {
+            // Pitch hidden behind Arrival / Dressing Room camera stages
+            rig.root.visible = false;
+            return;
+          } else if (elapsedIntro < 13.5) {
+            // Stage 3: Tunnel Walkout emerging from North Tunnel (-39 -> -5)
+            const walkProg = clamp((elapsedIntro - 9.15) / 4.2, 0, 1);
             px = sideSign * 1.45;
-            pz = -39 + walkProg * (22 + teamIdx * 2.2) - teamIdx * 1.4;
+            pz = -39 + walkProg * (26 + teamIdx * 1.2) - teamIdx * 1.85;
             pyaw = 0;
             pspeed = walkProg > 0 && walkProg < 1 ? 3.2 : 0;
-          } else if (elapsedIntro < 6.2) {
-            // Official Line-up rows facing broadcast camera
-            px = sideSign * (2.6 + teamIdx * 2.1);
-            pz = -4.2;
-            pyaw = 0;
-            pspeed = 0;
-          } else {
-            // Captains step to center spot for Handshake & Coin Toss
-            const isCap =
-              (p.team === 'user' && p.profileId === selection.captainId) ||
-              (p.team === 'ai' && (p.profileId === 'messi' || p.profileId === 'ronaldo'));
+            introExpression = 'intense';
+          } else if (elapsedIntro < 17.0) {
+            // Stage 4: Pre-match Handshake Ceremony
+            const hsT = (elapsedIntro - 13.5) / 3.5;
             if (isCap) {
-              px = sideSign * 1.15;
-              pz = 0;
+              px = sideSign * 1.1;
+              pz = -1.6;
               pyaw = sideSign < 0 ? Math.PI / 2 : -Math.PI / 2;
               pspeed = 0;
               overrideCeleb = 'handshake';
+              introExpression = 'smile';
+            } else {
+              const glide = clamp(hsT * 1.25, 0, 1);
+              px = sideSign * (1.85 + Math.abs(teamIdx - 2) * 0.12);
+              pz = -6.0 + teamIdx * 1.6 - (sideSign < 0 ? glide * 1.2 : -glide * 1.2);
+              pyaw = sideSign < 0 ? Math.PI / 2 : -Math.PI / 2;
+              pspeed = 0;
+              overrideCeleb = 'handshake';
+              introExpression = 'neutral';
+            }
+          } else if (elapsedIntro < 21.5) {
+            // Stage 5: Official Line-up rows facing broadcast camera
+            px = sideSign * (2.6 + teamIdx * 2.05);
+            pz = -4.2;
+            pyaw = 0;
+            pspeed = 0;
+            introExpression = isCap ? 'intense' : 'neutral';
+          } else {
+            // Stage 6: Captains step to center spot for Coin Toss
+            if (isCap) {
+              px = sideSign * 1.12;
+              pz = 0;
+              pyaw = sideSign < 0 ? Math.PI / 2 : -Math.PI / 2;
+              pspeed = 0;
+              overrideCeleb = elapsedIntro > 23.4 ? 'handshake' : null;
+              introExpression = elapsedIntro > 23.4 ? 'smile' : 'intense';
             } else {
               px = sideSign * (3.5 + teamIdx * 2.0);
               pz = -4.2;
               pyaw = 0;
               pspeed = 0;
+            }
+          }
+        } else if (sim.phase === 'POSTMATCH_CEREMONY') {
+          const teamPlayers = sim.players.filter((pl) => pl.team === p.team);
+          const teamIdx = teamPlayers.indexOf(p);
+          const sideSign = p.team === 'user' ? -1 : 1;
+          const tPost = sim.postMatchTime;
+          if (tPost < 3.4) {
+            // Post-match Handshake lines near center circle
+            px = sideSign * (1.25 + Math.floor(teamIdx / 3) * 1.4);
+            pz = -2.2 + (teamIdx % 3) * 2.1;
+            pyaw = sideSign < 0 ? Math.PI / 2 : -Math.PI / 2;
+            pspeed = 0;
+            overrideCeleb = 'handshake';
+            introExpression = 'smile';
+          } else if (tPost < 6.2) {
+            // Authentic Win / Loss / Draw player reactions
+            const isWinner = (p.team === 'user' && userWonMatch) || (p.team === 'ai' && !userWonMatch && !isDrawMatch);
+            px = sideSign * (2.6 + (teamIdx % 5) * 1.9);
+            pz = -2.0 + Math.floor(teamIdx / 5) * 2.6;
+            pyaw = 0;
+            pspeed = 0;
+            if (isDrawMatch) {
+              overrideCeleb = 'clap_cheer';
+              introExpression = 'neutral';
+            } else if (isWinner) {
+              overrideCeleb = teamIdx % 3 === 0 ? 'fist_pump' : teamIdx % 3 === 1 ? 'arms_out' : 'jump_wave';
+              introExpression = 'roar';
+            } else {
+              overrideCeleb = 'dejected';
+              introExpression = 'disappointed';
+            }
+          } else {
+            // Spotlight on Player of the Match
+            const isMotm = p.id === sim.motmPlayerId;
+            if (isMotm) {
+              px = 0;
+              pz = 0;
+              pyaw = 0;
+              pspeed = 0;
+              overrideCeleb = 'clap_cheer';
+              introExpression = 'smile';
+            } else {
+              px = sideSign * (4.8 + teamIdx * 1.65);
+              pz = -5.4;
+              pyaw = 0;
+              pspeed = 0;
+              overrideCeleb = (p.team === 'user' && userWonMatch) || isDrawMatch ? 'clap_cheer' : null;
+              introExpression = (p.team === 'user' && userWonMatch) || isDrawMatch ? 'smile' : 'neutral';
             }
           }
         }
@@ -3862,6 +4216,20 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
           !replayFrame && p.skillTimer > 0
             ? clamp(1 - p.skillTimer / Math.max(0.1, p.skillDuration), 0, 1)
             : 0;
+
+        if (introExpression) {
+          playerExpression = introExpression;
+        }
+        if (
+          sim.phase === 'LIVE' &&
+          !replayFrame &&
+          p.role === 'GK' &&
+          !overrideInteraction &&
+          ((p.team === 'user' && sim.ball.x > 6) || (p.team === 'ai' && sim.ball.x < -6)) &&
+          Math.sin(elapsed * 0.75 + p.phaseOffset) > 0.72
+        ) {
+          overrideInteraction = 'point_space';
+        }
 
         animatePlayerRig(rig, {
           playerId: p.profileId,
@@ -3962,14 +4330,47 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
 
       // Referee positioning
       if (refRig) {
-        const refX = sim.phase === 'INTRO' && elapsedIntro >= 6.2 ? 0 : sim.referee.x;
-        const refZ = sim.phase === 'INTRO' && elapsedIntro >= 4.2 ? (elapsedIntro < 6.2 ? -4.2 : -1.9) : sim.referee.z;
-        const refYaw = sim.phase === 'INTRO' && elapsedIntro >= 4.2 ? 0 : sim.referee.yaw;
+        let refX = sim.referee.x;
+        let refZ = sim.referee.z;
+        let refYaw = sim.referee.yaw;
+        let refSpeed = Math.hypot(sim.referee.vx, sim.referee.vz);
+        if (sim.phase === 'INTRO') {
+          if (elapsedIntro < 9.0) {
+            refRig.root.visible = false;
+          } else {
+            refRig.root.visible = true;
+            if (elapsedIntro < 13.5) {
+              // Leading both teams out of the North Tunnel
+              const walkProg = clamp((elapsedIntro - 9.15) / 4.2, 0, 1);
+              refX = 0;
+              refZ = -37 + walkProg * 26;
+              refYaw = 0;
+              refSpeed = walkProg > 0 && walkProg < 1 ? 3.2 : 0;
+            } else if (elapsedIntro < 17.0) {
+              refX = 0;
+              refZ = -2.2;
+              refYaw = 0;
+              refSpeed = 0;
+            } else if (elapsedIntro < 21.5) {
+              refX = 0;
+              refZ = -4.2;
+              refYaw = 0;
+              refSpeed = 0;
+            } else {
+              refX = 0;
+              refZ = -1.65;
+              refYaw = 0;
+              refSpeed = 0;
+            }
+          }
+        } else {
+          refRig.root.visible = true;
+        }
         refRig.root.position.set(refX, 0, refZ);
         refRig.root.rotation.y = refYaw;
         animatePlayerRig(refRig, {
           dt,
-          speed: sim.phase === 'INTRO' ? 0 : Math.hypot(sim.referee.vx, sim.referee.vz),
+          speed: refSpeed,
           elapsed,
           phaseOffset: 2.3,
           isSprinting: false,
@@ -3994,29 +4395,64 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
       // EA SPORTS FC-STYLE 10-MODE LIVE TV BROADCAST CAMERA & CINEMATIC CLOSE-UPS
       let targetFov = 34.0;
       if (sim.phase === 'INTRO') {
-        if (elapsedIntro < 2.2) {
-          // Stage 1: Aerial Exterior Stadium Architecture, Floodlights & Supporters Entering
-          const p = elapsedIntro / 2.2;
-          _camTargetPos.set(-46 + p * 56, 38 - p * 13, 124 - p * 48);
-          _camTargetLook.set(0, 6.0, -8);
+        if (elapsedIntro < 4.5) {
+          // Stage 1: Exterior Stadium Arrival Boulevard & Team Buses
+          const p = elapsedIntro / 4.5;
+          _camTargetPos.set(-16 + p * 26, 5.2 - p * 1.4, ARRIVAL_ORIGIN_Z + 17.5 - p * 6.5);
+          _camTargetLook.set(0, 2.2, ARRIVAL_ORIGIN_Z - 7.5);
+          targetFov = 40.0;
+        } else if (elapsedIntro < 9.0) {
+          // Stage 2: Dressing Room Interior — Lockers, Kits, Boots & Captain Speech
+          const p = (elapsedIntro - 4.5) / 4.5;
+          _camTargetPos.set(-3.8 + p * 7.6, 2.15, DRESSING_ORIGIN_Z + 3.2 - p * 0.8);
+          _camTargetLook.set(0, 1.35, DRESSING_ORIGIN_Z - 3.1);
           targetFov = 42.0;
-        } else if (elapsedIntro < 4.2) {
-          // Stage 2: Stadium Tunnel Walkout
-          const p = (elapsedIntro - 2.2) / 2.0;
-          _camTargetPos.set(6.5 - p * 2.5, 2.8, -(PITCH_HALF_Z - 14) + p * 12);
-          _camTargetLook.set(0, 1.35, -(PITCH_HALF_Z + 1) + p * 14);
-          targetFov = 33.0;
-        } else if (elapsedIntro < 6.2) {
-          // Stage 3: Official Team Line-ups & Match Officials
-          const p = (elapsedIntro - 4.2) / 2.0;
-          _camTargetPos.set(-14 + p * 28, 3.1, 7.5);
-          _camTargetLook.set(0, 1.35, -4.2);
-          targetFov = 32.0;
+        } else if (elapsedIntro < 13.5) {
+          // Stage 3: Stadium Tunnel Walkout — Cinematic Follow Shot
+          const p = (elapsedIntro - 9.0) / 4.5;
+          _camTargetPos.set(5.4 - p * 2.2, 2.45, -(PITCH_HALF_Z - 14) + p * 14);
+          _camTargetLook.set(0, 1.32, -37 + p * 26);
+          targetFov = 32.5;
+        } else if (elapsedIntro < 17.0) {
+          // Stage 4: Captains & Teams Handshake Ceremony
+          const p = (elapsedIntro - 13.5) / 3.5;
+          _camTargetPos.set(-4.2 + p * 8.4, 2.0, 5.2);
+          _camTargetLook.set(0, 1.25, -2.0);
+          targetFov = 30.5;
+        } else if (elapsedIntro < 21.5) {
+          // Stage 5: Individual Lineup Close-ups across both teams
+          const p = (elapsedIntro - 17.0) / 4.5;
+          _camTargetPos.set(-12.5 + p * 25, 2.05, 3.6);
+          _camTargetLook.set(-11 + p * 22, 1.35, -4.2);
+          targetFov = 28.0;
         } else {
-          // Stage 4: Captains Handshake, Coin Toss & Starting Whistle
-          _camTargetPos.set(0, 2.2, 6.8);
-          _camTargetLook.set(0, 1.25, -0.4);
-          targetFov = 28.5;
+          // Stage 6: Captains & Referee Coin Toss
+          _camTargetPos.set(0, 2.0, 5.4);
+          _camTargetLook.set(0, 1.25, -0.35);
+          targetFov = 27.5;
+        }
+      } else if (sim.phase === 'POSTMATCH_CEREMONY') {
+        const tPost = sim.postMatchTime;
+        if (tPost < 3.4) {
+          // Post-match Handshakes + Managers Greeting
+          const p = tPost / 3.4;
+          _camTargetPos.set(-5.8 + p * 11.6, 2.4, 3.2 - p * 1.4);
+          _camTargetLook.set(0, 1.25, -3.6);
+          targetFov = 34.0;
+        } else if (tPost < 6.2) {
+          // Win / Loss Emotional Team Reactions
+          const p = (tPost - 3.4) / 2.8;
+          const focusSide = userWonMatch ? -1 : isDrawMatch ? 0 : 1;
+          _camTargetPos.set(focusSide * 4.2 - 3.0 + p * 6.0, 2.35, 8.8);
+          _camTargetLook.set(focusSide * 4.5, 1.25, -1.6);
+          targetFov = 31.5;
+        } else {
+          // Player of the Match Close-up Spotlight Orbit
+          const p = (tPost - 6.2) / 2.7;
+          const ang = -0.55 + p * 1.1;
+          _camTargetPos.set(Math.sin(ang) * 3.8, 1.55, Math.cos(ang) * 3.8);
+          _camTargetLook.set(0, 1.28, 0);
+          targetFov = 27.5;
         }
       } else if (sim.phase === 'VAR_REVIEW' && sim.varCtx) {
         const midX = (sim.varCtx.attackerX + sim.varCtx.defenderLineX) / 2;
@@ -4317,7 +4753,9 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
       turfMat.dispose();
       soundFx.stopReplayAnnouncer();
       musicEngine.stop();
+      presentationStages.dispose();
       stadiumHandle.dispose();
+      stadiumHandleRef.current = null;
       disposeEnvironment();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
@@ -4462,40 +4900,197 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
 
       {/* OVERLAY STAGE */}
       <div className="relative flex-1 w-full pointer-events-none">
-        {/* PRE-MATCH MULTI-STAGE BROADCAST INTRO */}
+        {/* PRE-MATCH 6-STAGE BROADCAST PRESENTATION */}
         {phase === 'INTRO' && (
-          <div className="pointer-events-auto absolute inset-0 z-30 flex flex-col items-center justify-between py-10 px-4">
-            <div className="rounded-lg bg-[#080E1D]/88 border border-electric-blue/60 px-6 py-3 text-center shadow-2xl">
-              <div className="font-label text-xs text-electric-blue uppercase tracking-widest">
+          <div className="pointer-events-auto absolute inset-0 z-30 flex flex-col items-center justify-between py-6 sm:py-8 px-4">
+            <div className="rounded-lg bg-[#080E1D]/88 border border-amber-300/50 px-5 sm:px-7 py-2.5 sm:py-3 text-center shadow-2xl max-w-2xl">
+              <div className="font-label text-[11px] sm:text-xs text-amber-300 uppercase tracking-[0.24em] font-bold">
                 {introStage === 1
-                  ? `AERIAL EXTERIOR • SPECTATORS ARRIVING AT ${stadium.name}`
+                  ? `STADIUM ARRIVAL • ${stadium.name}`
                   : introStage === 2
-                  ? 'STADIUM TUNNEL WALKOUT • IKFC 2027'
+                  ? `DRESSING ROOM • ${userClub.name.toUpperCase()}`
                   : introStage === 3
-                  ? 'OFFICIAL STARTING LINE-UPS & MATCH OFFICIALS'
-                  : 'CAPTAINS HANDSHAKE & COIN TOSS'}
+                  ? 'PLAYER TUNNEL ENTRANCE • IKFC 2027'
+                  : introStage === 4
+                  ? 'HANDSHAKE CEREMONY • FAIR PLAY'
+                  : introStage === 5
+                  ? 'OFFICIAL STARTING LINE-UPS'
+                  : 'CAPTAINS COIN TOSS'}
               </div>
-              <div className="font-display text-2xl sm:text-4xl italic uppercase text-white tracking-tight mt-0.5">
-                {userClub.name} vs {aiDisplayName}
+              <div className="font-display text-xl sm:text-3xl italic uppercase text-white tracking-tight mt-0.5 flex items-center justify-center gap-3">
+                <span className="inline-block w-3 h-3 rounded-sm border border-white/50" style={{ backgroundColor: userClub.colors.homePrimary }} />
+                <span>{userClub.name}</span>
+                <span className="text-amber-300 text-base sm:text-xl not-italic">vs</span>
+                <span>{aiDisplayName}</span>
+                <span className="inline-block w-3 h-3 rounded-sm border border-white/50" style={{ backgroundColor: aiClub.colors.homePrimary }} />
               </div>
-              <div className="font-label text-[11px] text-metallic-silver uppercase tracking-wider mt-0.5">
-                IKFC 2027 Official Match · Made by Ibrahim Klasra
+              <div className="font-label text-[10px] sm:text-[11px] text-metallic-silver uppercase tracking-wider mt-0.5">
+                {introStage === 1
+                  ? 'Team Buses Arriving · Security & Supporters Welcoming Both Squads'
+                  : introStage === 2
+                  ? `Captain Motivating Squad · ${userClub.manager}`
+                  : introStage === 3
+                  ? `Led By Referee & Club Captains`
+                  : introStage === 4
+                  ? 'Respectful Greetings Before Kickoff'
+                  : introStage === 5
+                  ? `${userClub.manager} vs ${aiClub.manager}`
+                  : coinTossWinner === 'user'
+                  ? `${userClub.shortCode} Won The Toss — Choose Kickoff or Side`
+                  : `${aiDisplayShort} Won The Toss`}
               </div>
             </div>
 
+            {/* Stage 5 Lineup Individual Player Close-Up Lower-Third */}
+            {introStage === 5 && lineupFocus && (
+              <div className="mt-auto mb-3 w-full max-w-md rounded-lg bg-[#080E1D]/92 border-l-4 border-amber-300 px-4 py-3 flex items-center justify-between gap-4 shadow-2xl">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div
+                    className="w-11 h-11 rounded-md border border-white/40 flex items-center justify-center font-mono font-bold text-lg shrink-0 shadow"
+                    style={{
+                      backgroundColor: lineupFocus.clubColor,
+                      color: lineupFocus.clubColor === '#F8FAFC' || lineupFocus.clubColor === '#FFFFFF' ? '#0F172A' : '#FFFFFF',
+                    }}
+                  >
+                    {lineupFocus.number}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="font-label text-[10px] font-bold uppercase tracking-[0.2em] text-amber-300">
+                      {lineupFocus.roleLabel} · {lineupFocus.clubName}
+                    </div>
+                    <div className="font-display text-lg sm:text-xl italic uppercase text-white truncate">
+                      {lineupFocus.name}
+                    </div>
+                  </div>
+                </div>
+                <div className="text-right shrink-0">
+                  <div className="font-mono text-xl font-bold text-electric-blue tabular-nums">{lineupFocus.ovr}</div>
+                  <div className="font-label text-[10px] text-metallic-silver uppercase">{lineupFocus.position}</div>
+                </div>
+              </div>
+            )}
+
+            {/* Stage 6 Interactive Coin Toss Choice when User Wins */}
+            {introStage === 6 && coinTossWinner === 'user' && !coinTossChoice && (
+              <div className="mt-auto mb-3 rounded-lg bg-[#080E1D]/92 border border-amber-300/65 px-5 py-3 flex flex-col items-center gap-2 shadow-2xl">
+                <div className="font-label text-xs font-bold uppercase tracking-[0.2em] text-amber-300">
+                  You Won The Coin Toss!
+                </div>
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => handleCoinTossChoice('kickoff')}
+                    className="px-5 py-2 rounded bg-amber-400 hover:bg-amber-300 text-[#090d16] font-display text-xs font-extrabold uppercase tracking-wider cursor-pointer"
+                  >
+                    Kick Off
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleCoinTossChoice('side')}
+                    className="px-5 py-2 rounded bg-dark-surface-container-high border border-white/25 hover:border-amber-300 text-white font-display text-xs font-bold uppercase tracking-wider cursor-pointer"
+                  >
+                    Pick Side
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Chapter Progress + Skip Controls */}
+            <div className="w-full max-w-2xl flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                {['Arrival', 'Locker', 'Tunnel', 'Handshake', 'Line-Up', 'Coin Toss'].map((lbl, i) => (
+                  <span
+                    key={lbl}
+                    className={`px-2 py-1 rounded text-[10px] font-label uppercase tracking-wider border ${
+                      introStage === i + 1
+                        ? 'bg-amber-400/20 border-amber-300 text-amber-200 font-bold'
+                        : introStage > i + 1
+                        ? 'bg-white/10 border-white/15 text-white/70'
+                        : 'bg-black/40 border-white/10 text-slate-400'
+                    }`}
+                  >
+                    <span className="hidden sm:inline">{lbl}</span>
+                    <span className="sm:hidden">{i + 1}</span>
+                  </span>
+                ))}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={jumpToNextIntroStage}
+                  className="px-3.5 py-2 rounded-md bg-[#080E1D]/88 border border-amber-300/45 text-amber-200 font-label text-xs uppercase hover:border-amber-300 cursor-pointer shadow-lg"
+                >
+                  Next Scene
+                </button>
+                <button
+                  type="button"
+                  onClick={() => skipIntroToKickoff()}
+                  className="px-4 py-2 rounded-md bg-[#080E1D]/88 border border-white/25 text-white font-label text-xs uppercase hover:border-electric-blue cursor-pointer shadow-lg"
+                >
+                  Skip Intro
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* POST-MATCH CEREMONY OVERLAY (Handshakes, Managers Greeting, Win/Loss Reactions, MOTM) */}
+        {phase === 'POSTMATCH_CEREMONY' && (
+          <div className="pointer-events-auto absolute inset-0 z-30 flex flex-col items-center justify-between py-6 sm:py-8 px-4">
+            <div className="rounded-lg bg-[#080E1D]/88 border border-amber-300/50 px-6 py-2.5 text-center shadow-2xl">
+              <div className="font-label text-[11px] text-amber-300 uppercase tracking-[0.26em] font-bold">
+                {postMatchStage === 1
+                  ? 'POST-MATCH HANDSHAKES & MANAGERS GREETING'
+                  : postMatchStage === 2
+                  ? stats.userScore === stats.aiScore
+                    ? 'FULL TIME • RESPECTFUL DRAW'
+                    : stats.userScore > stats.aiScore
+                    ? `${userClub.name.toUpperCase()} VICTORY CELEBRATION`
+                    : `${aiDisplayName.toUpperCase()} VICTORY CELEBRATION`
+                  : 'OFFICIAL PLAYER OF THE MATCH'}
+              </div>
+              <div className="font-display text-2xl sm:text-3xl italic uppercase text-white tabular-nums mt-0.5">
+                {userClub.shortCode} {stats.userScore} – {stats.aiScore} {aiDisplayShort}
+              </div>
+            </div>
+
+            {postMatchStage === 3 && motmInfo && (
+              <div className="mt-auto mb-3 w-full max-w-md rounded-xl bg-[#080E1D]/92 border-2 border-amber-300/75 px-5 py-3.5 flex items-center justify-between gap-4 shadow-2xl">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div
+                    className="w-12 h-12 rounded-lg border border-white/40 flex items-center justify-center font-mono font-bold text-xl shrink-0"
+                    style={{
+                      backgroundColor: motmInfo.clubColor,
+                      color: motmInfo.clubColor === '#F8FAFC' || motmInfo.clubColor === '#FFFFFF' ? '#0F172A' : '#FFFFFF',
+                    }}
+                  >
+                    {motmInfo.number}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="font-label text-[10px] font-bold uppercase tracking-[0.24em] text-amber-300">
+                      PLAYER OF THE MATCH
+                    </div>
+                    <div className="font-display text-xl italic uppercase text-white truncate">
+                      {motmInfo.name}
+                    </div>
+                    <div className="font-label text-[11px] text-metallic-silver uppercase">
+                      {motmInfo.clubName} · {motmInfo.goals}G {motmInfo.assists}A
+                    </div>
+                  </div>
+                </div>
+                <div className="text-right shrink-0">
+                  <div className="font-mono text-2xl font-bold text-amber-300 tabular-nums">{motmInfo.rating}</div>
+                  <div className="font-label text-[10px] text-metallic-silver uppercase">Rating</div>
+                </div>
+              </div>
+            )}
+
             <button
               type="button"
-              onClick={() => {
-                resetPositions('user');
-                simRef.current.phase = 'KICKOFF';
-                simRef.current.phaseTimer = 0.8;
-                setPhase('KICKOFF');
-                musicEngine.stop();
-                soundFx.playWhistle(true);
-              }}
-              className="px-4 py-2 rounded-md bg-[#080E1D]/88 border border-white/20 text-white font-label text-xs uppercase hover:border-electric-blue cursor-pointer shadow-lg"
+              onClick={finishPostMatchCeremony}
+              className="px-4 py-2 rounded-md bg-[#080E1D]/88 border border-white/25 text-white font-label text-xs uppercase hover:border-amber-300 cursor-pointer shadow-lg"
             >
-              Skip Intro
+              Skip to Stats
             </button>
           </div>
         )}
@@ -4612,7 +5207,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
             <div className="w-full max-w-xl rounded-xl bg-[#191F2F] border border-white/15 p-4 sm:p-6 flex flex-col gap-3 sm:gap-5 my-auto shadow-2xl">
               <div className="text-center flex flex-col gap-1">
                 <span className="font-label text-xs text-electric-blue uppercase tracking-widest">
-                  Full Time · {stadium.name} · IBRAHIM KLASRA FC
+                  Full Time · {stadium.name} · IKFC 2027
                 </span>
                 <div className="flex items-center justify-center gap-6 py-2">
                   <div className="text-right">
@@ -4626,6 +5221,34 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
                   </div>
                 </div>
               </div>
+
+              {motmInfo && (
+                <div className="rounded-lg bg-gradient-to-r from-amber-500/15 via-[#151B2B] to-amber-500/10 border border-amber-300/45 px-4 py-3 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div
+                      className="w-10 h-10 rounded-md border border-white/40 flex items-center justify-center font-mono font-bold text-base shrink-0"
+                      style={{
+                        backgroundColor: motmInfo.clubColor,
+                        color: motmInfo.clubColor === '#F8FAFC' || motmInfo.clubColor === '#FFFFFF' ? '#0F172A' : '#FFFFFF',
+                      }}
+                    >
+                      {motmInfo.number}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="font-label text-[10px] font-bold uppercase tracking-[0.22em] text-amber-300">
+                        Player of the Match
+                      </div>
+                      <div className="font-display text-base sm:text-lg italic uppercase text-white truncate">
+                        {motmInfo.name} · {motmInfo.goals}G {motmInfo.assists}A
+                      </div>
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <div className="font-mono text-xl font-bold text-amber-300 tabular-nums">{motmInfo.rating}</div>
+                    <div className="font-label text-[9px] text-metallic-silver uppercase">Rating</div>
+                  </div>
+                </div>
+              )}
 
               <div className="rounded-lg bg-[#151B2B] border border-white/10 p-4 flex flex-col gap-2 text-sm">
                 {[
@@ -4650,6 +5273,14 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
               </div>
 
               <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={handleWatchCeremonyAgain}
+                  className="px-4 py-3 rounded-lg bg-amber-500/15 border border-amber-300/55 text-amber-200 font-label text-xs uppercase hover:bg-amber-500/25 cursor-pointer flex items-center gap-1.5"
+                >
+                  <span className="material-symbols-outlined text-base" aria-hidden="true">emoji_events</span>
+                  <span>Ceremony</span>
+                </button>
                 {hasReplaySaved && (
                   <button
                     type="button"
