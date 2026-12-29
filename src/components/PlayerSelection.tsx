@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { CLUBS, PLAYERS } from '../data/gameData';
+import { CLUB_ORDER, CLUBS, PLAYERS } from '../data/gameData';
 import { ClubId, MatchSelection, PlayerProfile } from '../types/game';
 import { soundFx } from '../utils/soundFx';
 
@@ -47,33 +47,43 @@ export const PlayerSelection: React.FC<PlayerSelectionProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-gutter-sm">
           <div>
             <span className="font-label text-label-sm text-electric-blue uppercase tracking-widest">
-              2011–12 Classic Era Squads
+              IKFC 2027 • 8 Clubs (80 Players)
             </span>
             <h2 className="font-headline text-headline-md text-dark-on-surface uppercase">
               Player Selection
             </h2>
           </div>
 
-          <div className="flex items-center gap-1 p-1 bg-dark-surface-container-lowest rounded border border-dark-outline-variant">
-            {([
-              { id: 'all', label: 'All Stars' },
-              { id: 'real_madrid', label: 'Real Madrid' },
-              { id: 'fc_barcelona', label: 'FC Barcelona' },
-            ] as const).map((tab) => (
+          <div className="flex flex-wrap items-center gap-1 p-1 bg-dark-surface-container-lowest rounded border border-dark-outline-variant">
+            <button
+              type="button"
+              onClick={() => {
+                soundFx.playClick();
+                setClubFilter('all');
+              }}
+              className={`px-2.5 py-1 rounded-sm font-label text-[11px] uppercase cursor-pointer transition-colors whitespace-nowrap ${
+                clubFilter === 'all'
+                  ? 'bg-electric-blue text-dark-on-primary-container'
+                  : 'text-dark-on-surface-variant hover:text-dark-on-surface'
+              }`}
+            >
+              All
+            </button>
+            {CLUB_ORDER.map((cid) => (
               <button
-                key={tab.id}
+                key={cid}
                 type="button"
                 onClick={() => {
                   soundFx.playClick();
-                  setClubFilter(tab.id);
+                  setClubFilter(cid);
                 }}
-                className={`px-3 py-1.5 rounded-sm font-label text-label-sm uppercase cursor-pointer transition-colors whitespace-nowrap ${
-                  clubFilter === tab.id
-                    ? 'bg-electric-blue text-dark-on-primary-container'
+                className={`px-2.5 py-1 rounded-sm font-mono text-[11px] uppercase cursor-pointer transition-colors whitespace-nowrap ${
+                  clubFilter === cid
+                    ? 'bg-electric-blue text-dark-on-primary-container font-bold'
                     : 'text-dark-on-surface-variant hover:text-dark-on-surface'
                 }`}
               >
-                {tab.label}
+                {CLUBS[cid].shortCode}
               </button>
             ))}
           </div>

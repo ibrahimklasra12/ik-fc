@@ -40,8 +40,9 @@ import {
   PITCH_HALF_Z,
   StadiumHandle,
 } from '../three/stadiumBuilder';
-import { GameSettings, MatchCompleteReport, MatchSelection, PlayerProfile, WeatherMode } from '../types/game';
+import { ClubId, GameSettings, MatchCompleteReport, MatchSelection, PlayerProfile, WeatherMode } from '../types/game';
 import { requestLandscapeOrientation } from '../hooks/useLandscapeOrientation';
+import { musicEngine } from '../utils/musicEngine';
 import { soundFx } from '../utils/soundFx';
 import { MatchCameraMode, MatchSettingsPanel } from './MatchSettingsPanel';
 
@@ -145,6 +146,7 @@ interface ReplayFrame {
   ballY: number;
   ballZ: number;
   players: {
+    id: string;
     x: number;
     z: number;
     yaw: number;
@@ -382,7 +384,7 @@ function computeSmartDribbleVector(
 }
 
 function buildTeamEntities(
-  clubId: 'real_madrid' | 'fc_barcelona',
+  clubId: ClubId,
   team: 'user' | 'ai',
   formation: string,
   customLineupIds?: string[]
@@ -514,14 +516,21 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
     cameraDistanceRef.current = settings.cameraDistance;
   }, [settings.cameraDistance]);
   const isAutoPlayerControl =
-    settings.autoPlayerControl ?? settings.switchMode !== 'manual_only';
+    settings.switchMode !== 'manual_only' && settings.autoPlayerControl === true;
   const autoPlayerControlRef = useRef(isAutoPlayerControl);
   useEffect(() => {
     autoPlayerControlRef.current = isAutoPlayerControl;
   }, [isAutoPlayerControl]);
 
-  const userClub = CLUBS[selection.userClub];
-  const aiClubId = selection.userClub === 'real_madrid' ? 'fc_barcelona' : 'real_madrid';
+  const userClub = CLUBS[selection.userClub] ?? CLUBS.real_madrid;
+  const fallbackOpponent =
+    selection.userClub === 'real_madrid' ? 'fc_barcelona' : 'real_madrid';
+  const aiClubId =
+    selection.opponentClub &&
+    selection.opponentClub !== selection.userClub &&
+    CLUBS[selection.opponentClub]
+      ? selection.opponentClub
+      : fallbackOpponent;
   const aiClub = CLUBS[aiClubId];
   const aiDisplayName = selection.activeCareerOpponentName ?? aiClub.name;
   const aiDisplayShort = selection.activeCareerOpponentShort ?? aiClub.shortCode;
@@ -545,6 +554,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
   const [manualPaused, setManualPaused] = useState<boolean>(false);
   const [benchPlayers, setBenchPlayers] = useState<PlayerProfile[]>([]);
   const [shotStyleToast, setShotStyleToast] = useState<string | null>(null);
+  const [replayCaption, setReplayCaption] = useState<string | null>(null);
   const preSettingsPhaseRef = useRef<MatchPhase>('LIVE');
   const [stats, setStats] = useState<MatchStats>({
     userScore: 0,
@@ -629,6 +639,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
     replayPlaybackIdx: 0,
     replayTimer: 0,
     replayGoalTeam: 'user' as 'user' | 'ai',
+    replayScorerId: '' as string,
     replaySnapshot: [] as ReplayFrame[],
     replayGoalOverlaySnapshot: null as {
       scorerName: string;
@@ -1039,6 +1050,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
       setIntroStage(1);
       setPhase('INTRO');
       soundFx.startAmbience();
+      musicEngine.playTrack('entrance');
     }
   }, [gameMode, resetPositions, setupAttackingFreeKick]);
 
@@ -1047,8 +1059,8 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
     if (sim.replaySnapshot.length < 15) return;
     sim.replayReturnPhase = sim.phase === 'FULLTIME' ? 'FULLTIME' : sim.phase === 'PAUSED' ? 'LIVE' : sim.phase;
     sim.replayBuffer = sim.replaySnapshot;
-    sim.replayPlaybackIdx = Math.max(0, sim.replaySnapshot.length - 92);
-    sim.replayTimer = 4.2;
+    sim.replayPlaybackIdx = Math.max(0, sim.replaySnapshot.length - 96);
+    sim.replayTimer = 5.4;
     sim.goalCelebrationTime = 0;
     sim.goalCelebrationPlan = null;
     if (sim.replayGoalOverlaySnapshot) {
@@ -1058,6 +1070,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
     setManualPaused(false);
     sim.phase = 'GOAL_REPLAY';
     setPhase('GOAL_REPLAY');
+    setReplayCaption(soundFx.playReplayAnnouncer());
   }, []);
 
   useEffect(() => {
@@ -1668,7 +1681,9 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
       maxAnisotropy,
       isSoftwareGl,
       settings.graphicsQuality,
-      activeWeather
+      activeWeather,
+      userClub,
+      aiClub
     );
     const ballRig: BallRig = createMatchBall(maxAnisotropy);
     scene.add(ballRig.group);
@@ -1932,6 +1947,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
       sim.phase = 'GOAL_CELEBRATION';
       sim.phaseTimer = plan.duration;
       sim.replayGoalTeam = scoringTeam;
+      sim.replayScorerId = scorer.id;
       setPhase('GOAL_CELEBRATION');
     };
 
@@ -2038,6 +2054,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
           sim.phase = 'KICKOFF';
           sim.phaseTimer = 1.1;
           setPhase('KICKOFF');
+          musicEngine.stop();
           soundFx.playWhistle(true);
         }
         return;
@@ -2155,9 +2172,12 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
           if (settings.slowMoReplayEnabled && sim.replayBuffer.length > 20) {
             sim.phase = 'GOAL_REPLAY';
             sim.replayPlaybackIdx = Math.max(0, sim.replayBuffer.length - 96);
-            sim.replayTimer = 4.2;
+            sim.replayTimer = 5.4;
             setPhase('GOAL_REPLAY');
+            setReplayCaption(soundFx.playReplayAnnouncer());
           } else {
+            soundFx.stopReplayAnnouncer();
+            setReplayCaption(null);
             setGoalScorerOverlay(null);
             setBannerText(null);
             if (gameMode === 'free_kick_challenge') {
@@ -2177,9 +2197,11 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
 
       if (sim.phase === 'GOAL_REPLAY') {
         sim.replayTimer -= dt;
-        sim.replayPlaybackIdx += dt * 15;
+        sim.replayPlaybackIdx += dt * 14.5;
         sim.goalCelebrationTime += dt;
         if (sim.replayTimer <= 0 || sim.replayPlaybackIdx >= sim.replayBuffer.length - 1) {
+          soundFx.stopReplayAnnouncer();
+          setReplayCaption(null);
           setGoalScorerOverlay(null);
           setBannerText(null);
           if (sim.replayReturnPhase === 'FULLTIME') {
@@ -2684,22 +2706,26 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
 
               const decisionCd = team === 'user' ? sim.userMateDecisionCooldown : sim.aiDecisionCooldown;
               const shotOpt = evaluateSmartShotOption(p, sim.players);
-              if (shotOpt && (distToGoal < 14.5 || (p.decisionWaitTimer <= 0.32 && decisionCd <= 0))) {
-                if (team === 'user') sim.userMateDecisionCooldown = 0.65;
+              if (shotOpt && (distToGoal < 16.5 || (p.decisionWaitTimer <= 0.28 && decisionCd <= 0))) {
+                if (team === 'user') sim.userMateDecisionCooldown = 0.58;
                 else sim.aiDecisionCooldown = 0.65;
                 executeShoot(p, shotOpt.power, shotOpt.aimDz);
               } else if (p.decisionWaitTimer <= 0 || (heavyPressure && decisionCd <= 0)) {
                 const passOpt = evaluateBestPassOption(p, sim.players, sim.ball.x, sim.activeUserId);
+                const userOpenAhead =
+                  team === 'user' &&
+                  passOpt &&
+                  passOpt.target.id === sim.activeUserId &&
+                  passOpt.target.x > p.x - 3.5 &&
+                  passOpt.score > 7.5;
                 const shouldPassNow =
                   passOpt &&
                   ((heavyPressure && passOpt.score > 1) ||
-                    (passOpt.isThrough && passOpt.score > 14.5) ||
-                    (team === 'user' &&
-                      passOpt.target.id === sim.activeUserId &&
-                      passOpt.score > 11.5) ||
-                    passOpt.score > 16.5);
+                    (passOpt.isThrough && passOpt.score > 13.5) ||
+                    userOpenAhead ||
+                    passOpt.score > 15.8);
                 if (shouldPassNow && passOpt) {
-                  if (team === 'user') sim.userMateDecisionCooldown = 0.55;
+                  if (team === 'user') sim.userMateDecisionCooldown = 0.48;
                   else sim.aiDecisionCooldown = 0.55;
                   executePass(p, passOpt.tx - p.x, passOpt.tz - p.z, {
                     x: passOpt.tx,
@@ -2709,7 +2735,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
                   });
                 } else {
                   // Hold possession and keep probing with the ball rather than forcing an unnatural pass
-                  p.decisionWaitTimer = 0.45 + Math.random() * 0.55;
+                  p.decisionWaitTimer = 0.42 + Math.random() * 0.52;
                 }
               }
             }
@@ -2751,14 +2777,14 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
             p.targetYaw = Math.atan2(sim.ball.x - p.x, sim.ball.z - p.z);
 
             const tackleSkillBonus = (p.def - 65) * 0.0028;
-            const tackleWindow = inOwnBoxApproach ? 2.85 : 2.55;
+            const tackleWindow = inOwnBoxApproach ? 3.05 : 2.75;
             const tackleReady = team === 'user' ? sim.userMateDecisionCooldown <= 0 : sim.aiDecisionCooldown <= 0;
             const baseTackleProb =
               team === 'user'
-                ? 0.14 + tackleSkillBonus
+                ? 0.22 + tackleSkillBonus
                 : (settings.difficulty === 'legendary' ? 0.16 : 0.1) + tackleSkillBonus;
             if (rawDist < tackleWindow && carrierHasBall && tackleReady && Math.random() < baseTackleProb) {
-              if (team === 'user') sim.userMateDecisionCooldown = 0.72;
+              if (team === 'user') sim.userMateDecisionCooldown = 0.62;
               else sim.aiDecisionCooldown = 0.78;
               executeTackle(p);
             }
@@ -3634,6 +3660,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
           ballY: b.y,
           ballZ: b.z,
           players: sim.players.map((pl) => ({
+            id: pl.id,
             x: pl.x,
             z: pl.z,
             yaw: pl.yaw,
@@ -4024,26 +4051,41 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
           sim.lastGoalShotStyle === 'bicycle' ||
           sim.lastGoalShotStyle === 'scissor' ||
           sim.lastGoalShotStyle === 'knuckle';
-        if (sim.replayTimer > 2.5) {
+        const scorerF = replayFrame.players.find((rp) => rp.id === sim.replayScorerId);
+        const focusX = scorerF ? scorerF.x : replayFrame.ballX;
+        const focusZ = scorerF ? scorerF.z : replayFrame.ballZ;
+        if (sim.replayTimer > 3.9) {
+          // Angle 1: Wide elevated stadium sweep
           _camTargetPos.set(
-            replayFrame.ballX - sideSign * (spectacular ? 7.5 : 11.5),
-            spectacular ? 2.8 : 5.2,
-            replayFrame.ballZ + (spectacular ? 8.2 : 12.2)
+            replayFrame.ballX - sideSign * (spectacular ? 10.5 : 14.2),
+            spectacular ? 4.4 : 6.4,
+            replayFrame.ballZ + 14.6
           );
-          _camTargetLook.set(replayFrame.ballX, 1.15, replayFrame.ballZ);
-          targetFov = spectacular ? 29.0 : 33.5;
-        } else if (sim.replayTimer > 1.3) {
-          _camTargetPos.set(replayFrame.ballX - sideSign * 4.8, 1.65, replayFrame.ballZ + 5.6);
-          _camTargetLook.set(replayFrame.ballX, 0.9, replayFrame.ballZ);
-          targetFov = 30.0;
+          _camTargetLook.set(replayFrame.ballX * 0.8 + focusX * 0.2, 1.15, replayFrame.ballZ);
+          targetFov = 35.0;
+        } else if (sim.replayTimer > 2.5) {
+          // Angle 2: Smooth low pitchside close-up tracking strike & curve
+          _camTargetPos.set(
+            replayFrame.ballX - sideSign * 6.2,
+            1.75,
+            replayFrame.ballZ + 6.4
+          );
+          _camTargetLook.set(replayFrame.ballX, 1.05, replayFrame.ballZ);
+          targetFov = 28.5;
+        } else if (sim.replayTimer > 1.1) {
+          // Angle 3: Goal-line / behind-the-net reverse broadcast angle
+          _camTargetPos.set(
+            sideSign * (PITCH_HALF_X + 5.6),
+            2.35,
+            replayFrame.ballZ > 0 ? -7.4 : 7.4
+          );
+          _camTargetLook.set(replayFrame.ballX, 1.18, replayFrame.ballZ * 0.45);
+          targetFov = 34.5;
         } else {
-          _camTargetPos.set(
-            sideSign * (PITCH_HALF_X + 5.2),
-            2.45,
-            replayFrame.ballZ > 0 ? -6.8 : 6.8
-          );
-          _camTargetLook.set(replayFrame.ballX, 1.12, replayFrame.ballZ * 0.45);
-          targetFov = 36.0;
+          // Angle 4: Brief celebration glance on the scorer before kickoff
+          _camTargetPos.set(focusX - sideSign * 3.8, 1.65, focusZ + 4.4);
+          _camTargetLook.set(focusX, 1.25, focusZ);
+          targetFov = 29.0;
         }
       } else if (sim.phase === 'SET_PIECE' && sim.setPiece) {
         const sp = sim.setPiece;
@@ -4169,7 +4211,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
         camera.updateProjectionMatrix();
       }
 
-      const lambda = sim.phase === 'GOAL_REPLAY' || sim.phase === 'GOAL_CELEBRATION' ? 5.2 : 6.2;
+      const lambda = sim.phase === 'GOAL_REPLAY' ? 3.8 : sim.phase === 'GOAL_CELEBRATION' ? 4.8 : 6.2;
       camera.position.x = THREE.MathUtils.damp(camera.position.x, _camTargetPos.x, lambda, dt);
       camera.position.y = THREE.MathUtils.damp(camera.position.y, _camTargetPos.y, lambda, dt);
       camera.position.z = THREE.MathUtils.damp(camera.position.z, _camTargetPos.z, lambda, dt);
@@ -4270,6 +4312,8 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
       scene.remove(turfInst);
       turfGeo.dispose();
       turfMat.dispose();
+      soundFx.stopReplayAnnouncer();
+      musicEngine.stop();
       stadiumHandle.dispose();
       disposeEnvironment();
       renderer.dispose();
@@ -4422,7 +4466,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
                 {introStage === 1
                   ? `AERIAL EXTERIOR • SPECTATORS ARRIVING AT ${stadium.name}`
                   : introStage === 2
-                  ? 'STADIUM TUNNEL WALKOUT • IBRAHIM KLASRA FOOTBALL CLUB'
+                  ? 'STADIUM TUNNEL WALKOUT • IKFC 2027'
                   : introStage === 3
                   ? 'OFFICIAL STARTING LINE-UPS & MATCH OFFICIALS'
                   : 'CAPTAINS HANDSHAKE & COIN TOSS'}
@@ -4431,7 +4475,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
                 {userClub.name} vs {aiDisplayName}
               </div>
               <div className="font-label text-[11px] text-metallic-silver uppercase tracking-wider mt-0.5">
-                Featuring #7 Cristiano Ronaldo vs #10 Lionel Messi · Made by Ibrahim Klasra
+                IKFC 2027 Official Match · Made by Ibrahim Klasra
               </div>
             </div>
 
@@ -4442,6 +4486,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
                 simRef.current.phase = 'KICKOFF';
                 simRef.current.phaseTimer = 0.8;
                 setPhase('KICKOFF');
+                musicEngine.stop();
                 soundFx.playWhistle(true);
               }}
               className="px-4 py-2 rounded-md bg-[#080E1D]/88 border border-white/20 text-white font-label text-xs uppercase hover:border-electric-blue cursor-pointer shadow-lg"
@@ -4503,6 +4548,8 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
                 <button
                   type="button"
                   onClick={() => {
+                    soundFx.stopReplayAnnouncer();
+                    setReplayCaption(null);
                     simRef.current.replayTimer = 0;
                   }}
                   className="px-3 py-1.5 rounded-md bg-[#080E1D]/88 border border-white/15 text-white font-label text-xs uppercase hover:border-electric-blue cursor-pointer"
@@ -4525,7 +4572,9 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
             <div className="absolute bottom-3 sm:bottom-6 left-1/2 -translate-x-1/2 z-30 w-[92%] max-w-lg rounded-lg bg-[#080E1D]/92 border border-electric-blue/70 px-4 sm:px-5 py-2.5 sm:py-3.5 flex items-center justify-between gap-4 shadow-2xl">
               <div>
                 <div className="font-label text-[11px] text-amber-300 uppercase tracking-wider font-bold">
-                  {GOAL_BANNER_PRIMARY} · {GOAL_BANNER_SECONDARY}
+                  {phase === 'GOAL_REPLAY' && replayCaption
+                    ? `${replayCaption.toUpperCase()} · REPLAY`
+                    : `${GOAL_BANNER_PRIMARY} · ${GOAL_BANNER_SECONDARY}`}
                 </div>
                 <div className="font-display text-xl sm:text-2xl italic uppercase text-white">
                   #{goalScorerOverlay.number} {goalScorerOverlay.scorerName} ({goalScorerOverlay.minute}&apos;)
@@ -4534,7 +4583,9 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
                   {goalScorerOverlay.clubName} · {stats.userScore} – {stats.aiScore}
                 </div>
               </div>
-              <span className="font-display text-2xl sm:text-3xl italic text-electric-blue shrink-0">GOAL!</span>
+              <span className="font-display text-2xl sm:text-3xl italic text-electric-blue shrink-0">
+                {phase === 'GOAL_REPLAY' ? 'REPLAY' : 'GOAL!'}
+              </span>
             </div>
           </>
         )}

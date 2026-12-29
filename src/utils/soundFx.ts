@@ -6,6 +6,12 @@ class SoundEffects {
   private ambienceGain: GainNode | null = null;
   private ambienceFilter: BiquadFilterNode | null = null;
   private excitement = 0;
+  private replayAnnouncerEnabled = true;
+
+  setReplayAnnouncerEnabled(value: boolean) {
+    this.replayAnnouncerEnabled = value;
+    if (!value) this.stopReplayAnnouncer();
+  }
 
   setEnabled(value: boolean) {
     this.enabled = value;
@@ -486,6 +492,52 @@ class SoundEffects {
     lp.connect(gain);
     gain.connect(ctx.destination);
     src.start(now);
+  }
+
+  // Excited short football announcer call strictly for GOAL_REPLAY (never live gameplay)
+  playReplayAnnouncer(customLine?: string): string {
+    const lines = [
+      'What a beautiful goal!',
+      'Unstoppable finish! Pure brilliance!',
+      'What a strike into the net!',
+      'Absolute magic! Incredible goal!',
+      'Top class finish! The stadium erupts!',
+    ];
+    const line = customLine || lines[Math.floor(Math.random() * lines.length)];
+    if (!this.enabled || !this.replayAnnouncerEnabled || this.volume <= 0.02) {
+      return line;
+    }
+    try {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(line);
+        utter.lang = 'en-GB';
+        utter.rate = 1.08;
+        utter.pitch = 1.12;
+        utter.volume = Math.min(1, 0.88 * this.volume);
+        const voices = window.speechSynthesis.getVoices();
+        const preferred = voices.find(
+          (v) =>
+            /en-(GB|US|AU)/i.test(v.lang) &&
+            /male|daniel|george|ryan|guy|oliver|google uk english male/i.test(v.name)
+        );
+        if (preferred) utter.voice = preferred;
+        window.speechSynthesis.speak(utter);
+      }
+    } catch {
+      // Safe fallback when speech synthesis is unavailable offline
+    }
+    return line;
+  }
+
+  stopReplayAnnouncer() {
+    try {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    } catch {
+      // Ignore
+    }
   }
 }
 

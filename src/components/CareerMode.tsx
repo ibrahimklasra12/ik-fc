@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { CLUBS, STADIUMS } from '../data/gameData';
+import { CLUB_ORDER, CLUBS, STADIUMS } from '../data/gameData';
 import { CareerFixture, CareerSeasonState, ClubId } from '../types/game';
 import { soundFx } from '../utils/soundFx';
 
@@ -33,13 +33,13 @@ export const CareerMode: React.FC<CareerModeProps> = ({
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
               <span className="font-label text-label-sm text-electric-blue uppercase tracking-widest">
-                IK FC 2026 • Manager Career
+                IKFC 2027 • Manager Career
               </span>
               <h2 className="font-display text-3xl sm:text-headline-lg text-dark-on-surface uppercase italic tracking-tight">
                 Start New Career Season
               </h2>
               <p className="font-body text-body-md text-dark-on-surface-variant mt-1">
-                Lead your club as Manager <strong className="text-white">Ibrahim Klasra</strong> across an 8-club league campaign with live standings, Golden Boot race, and championship trophies.
+                Lead any of the 8 clubs as Manager <strong className="text-white">Ibrahim Klasra</strong> across a full league campaign with live standings, Golden Boot race, and trophies.
               </p>
             </div>
             <button
@@ -54,11 +54,10 @@ export const CareerMode: React.FC<CareerModeProps> = ({
             </button>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {(['real_madrid', 'fc_barcelona'] as const).map((cid) => {
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            {CLUB_ORDER.map((cid) => {
               const club = CLUBS[cid];
               const isSelected = selectedClub === cid;
-              const starLabel = cid === 'real_madrid' ? 'Cristiano Ronaldo (#7) • Bernabéu' : 'Lionel Messi (#10) • Camp Nou';
               return (
                 <button
                   key={cid}
@@ -67,38 +66,29 @@ export const CareerMode: React.FC<CareerModeProps> = ({
                     soundFx.playClick();
                     setSelectedClub(cid);
                   }}
-                  className={`rounded-lg p-5 border text-left transition-colors cursor-pointer flex flex-col gap-3 ${
+                  className={`rounded-lg p-3.5 border text-left transition-colors cursor-pointer flex flex-col gap-2 ${
                     isSelected
-                      ? 'bg-dark-surface-container-high border-2 border-electric-blue shadow-[0_0_24px_rgba(0,163,255,0.18)]'
+                      ? 'bg-dark-surface-container-high border-2 border-electric-blue shadow-[0_0_20px_rgba(0,163,255,0.18)]'
                       : 'bg-dark-surface-container-low border-dark-outline-variant hover:border-electric-blue/70'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
-                      <span
-                        className="w-5 h-5 rounded-sm border border-white/40 shrink-0"
-                        style={{ backgroundColor: club.colors.homePrimary }}
-                      />
-                      <span className="font-headline text-xl text-white uppercase">{club.name}</span>
-                    </div>
-                    <span className="font-mono text-xs px-2 py-0.5 rounded bg-dark-surface-container-lowest text-electric-blue border border-electric-blue/40">
+                    <span
+                      className="w-4 h-4 rounded-sm border border-white/40 shrink-0"
+                      style={{ backgroundColor: club.colors.homePrimary }}
+                    />
+                    <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-dark-surface-container-lowest text-electric-blue border border-electric-blue/40">
                       {club.shortCode}
                     </span>
                   </div>
-                  <p className="font-body text-xs text-metallic-silver">{starLabel}</p>
-                  <div className="grid grid-cols-3 gap-2 pt-2 border-t border-dark-outline-variant/60">
-                    <div className="text-center">
-                      <div className="font-label text-[10px] text-dark-on-surface-variant uppercase">ATT</div>
-                      <div className="font-mono text-base font-bold text-white tabular-nums">{club.ratings.att}</div>
-                    </div>
-                    <div className="text-center">
-                      <div className="font-label text-[10px] text-dark-on-surface-variant uppercase">MID</div>
-                      <div className="font-mono text-base font-bold text-white tabular-nums">{club.ratings.mid}</div>
-                    </div>
-                    <div className="text-center">
-                      <div className="font-label text-[10px] text-dark-on-surface-variant uppercase">DEF</div>
-                      <div className="font-mono text-base font-bold text-white tabular-nums">{club.ratings.def}</div>
-                    </div>
+                  <div>
+                    <div className="font-headline text-sm text-white uppercase truncate">{club.name}</div>
+                    <div className="font-body text-[10px] text-metallic-silver truncate">{club.manager}</div>
+                  </div>
+                  <div className="flex items-center justify-between text-[10px] font-mono text-metallic-silver pt-1 border-t border-dark-outline-variant/50">
+                    <span>ATT {club.ratings.att}</span>
+                    <span>MID {club.ratings.mid}</span>
+                    <span>DEF {club.ratings.def}</span>
                   </div>
                 </button>
               );

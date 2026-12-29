@@ -7,7 +7,22 @@ export type ScreenId =
   | 'SETTINGS'
   | 'MATCH';
 
-export type ClubId = 'real_madrid' | 'fc_barcelona';
+export type ClubId =
+  | 'real_madrid'
+  | 'fc_barcelona'
+  | 'man_city'
+  | 'bayern_munich'
+  | 'liverpool'
+  | 'psg'
+  | 'arsenal'
+  | 'inter_milan';
+export type KitPattern =
+  | 'solid_sash'
+  | 'vertical_stripes'
+  | 'center_stripe'
+  | 'contrast_sleeves'
+  | 'diagonal_band'
+  | 'classic_clean';
 export type SuperstarId = 'ronaldo' | 'messi';
 export type SwitchMode = 'manual_auto' | 'manual_only' | 'auto_assist';
 export type DifficultyLevel = 'semi_pro' | 'world_class' | 'legendary';
@@ -49,6 +64,8 @@ export interface ClubConfig {
   shortCode: string;
   eraLabel: string;
   manager: string;
+  captainId: string;
+  kitPattern: KitPattern;
   ratings: {
     att: number;
     mid: number;
@@ -57,11 +74,20 @@ export interface ClubConfig {
   colors: {
     homePrimary: string;
     homeSecondary: string;
+    homeShorts: string;
+    homeSocks: string;
+    homeAccent: string;
     homeText: string;
     awayPrimary: string;
     awaySecondary: string;
+    awayShorts: string;
+    awaySocks: string;
+    awayAccent: string;
     awayText: string;
     gkPrimary: string;
+    gkAccent: string;
+    coachColor: string;
+    subBibColor: string;
   };
   defaultFormation: FormationId;
 }
@@ -89,6 +115,8 @@ export interface GameSettings {
   slowMoReplayEnabled: boolean;
   soundEnabled: boolean;
   masterVolume: number;
+  musicVolume: number;
+  replayAnnouncerEnabled: boolean;
   touchControlsMode: 'auto' | 'always_on' | 'off';
   controlsScale: ControlsScale;
   graphicsQuality: GraphicsQuality;
@@ -97,6 +125,7 @@ export interface GameSettings {
 
 export interface MatchSelection {
   userClub: ClubId;
+  opponentClub?: ClubId;
   featuredSuperstar: SuperstarId;
   captainId: string;
   homeKit: KitVariant;

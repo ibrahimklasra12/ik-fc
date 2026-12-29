@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { GraphicsQuality, StadiumProfile, WeatherMode } from '../types/game';
+import { ClubConfig, GraphicsQuality, StadiumProfile, WeatherMode } from '../types/game';
 
 export const PITCH_HALF_X = 64;
 export const PITCH_HALF_Z = 42;
@@ -470,7 +470,7 @@ function createGoalNetTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function createLedBoardTexture(stadium: StadiumProfile): THREE.CanvasTexture {
+function createLedBoardTexture(stadium: StadiumProfile, homeClub?: ClubConfig, awayClub?: ClubConfig): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 2048;
   canvas.height = 128;
@@ -479,10 +479,15 @@ function createLedBoardTexture(stadium: StadiumProfile): THREE.CanvasTexture {
   ctx.fillStyle = '#040814';
   ctx.fillRect(0, 0, 2048, 128);
 
+  const hName = homeClub ? homeClub.name.toUpperCase() : 'REAL MADRID';
+  const aName = awayClub ? awayClub.name.toUpperCase() : 'FC BARCELONA';
+  const hCol = homeClub?.colors.homePrimary ?? '#00529F';
+  const aCol = awayClub?.colors.homePrimary ?? '#8A0038';
+
   const panelColors = [
-    ['#00529F', '#00A3FF', 'IBRAHIM KLASRA FOOTBALL CLUB  •  IK FC 2026'],
-    ['#0F172A', '#CFA63A', 'MADE BY IBRAHIM KLASRA  •  ULTIMATE EDITION'],
-    ['#8A0038', '#004B96', 'REAL MADRID vs FC BARCELONA  •  EL CLÁSICO'],
+    ['#00529F', '#00A3FF', 'IKFC 2027  •  OFFICIAL TOURNAMENT EDITION'],
+    ['#0F172A', '#CFA63A', 'MADE BY IBRAHIM KLASRA  •  IKFC 2027'],
+    [hCol, aCol, `${hName}  vs  ${aName}`],
     ['#051025', '#38BDF8', `${stadium.name.toUpperCase()}  •  LIVE BROADCAST`],
   ];
 
@@ -529,7 +534,7 @@ function createTunnelBannerTexture(): THREE.CanvasTexture {
   ctx.fillStyle = '#00A3FF';
   ctx.font = '800 24px Archivo, sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText('IK FC 2026  •  MADE BY IBRAHIM KLASRA', 512, 56);
+  ctx.fillText('IKFC 2027  •  MADE BY IBRAHIM KLASRA', 512, 56);
 
   ctx.fillStyle = '#F8FAFC';
   ctx.font = '900 44px Archivo, sans-serif';
@@ -540,7 +545,7 @@ function createTunnelBannerTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function createJumbotronTexture(stadium: StadiumProfile): THREE.CanvasTexture {
+function createJumbotronTexture(stadium: StadiumProfile, homeClub?: ClubConfig, awayClub?: ClubConfig): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
   canvas.height = 256;
@@ -567,11 +572,11 @@ function createJumbotronTexture(stadium: StadiumProfile): THREE.CanvasTexture {
 
   ctx.fillStyle = '#F8FAFC';
   ctx.font = '800 50px Archivo, sans-serif';
-  ctx.fillText('RMA   vs   FCB', 256, 118);
+  ctx.fillText(`${homeClub?.shortCode ?? 'RMA'}   vs   ${awayClub?.shortCode ?? 'FCB'}`, 256, 118);
 
   ctx.fillStyle = '#CFA63A';
   ctx.font = '700 20px Archivo, sans-serif';
-  ctx.fillText(`IK FC 2026  •  ${stadium.name.toUpperCase()}`, 256, 178);
+  ctx.fillText(`IKFC 2027  •  ${stadium.name.toUpperCase()}`, 256, 178);
 
   ctx.fillStyle = '#B9C8DE';
   ctx.font = '700 15px Archivo, sans-serif';
@@ -609,7 +614,9 @@ export function buildStadium3D(
   maxAnisotropy: number,
   isSoftwareGl: boolean,
   graphicsQuality: GraphicsQuality = 'auto',
-  weatherOverride?: 'auto' | WeatherMode
+  weatherOverride?: 'auto' | WeatherMode,
+  homeClub?: ClubConfig,
+  awayClub?: ClubConfig
 ): StadiumHandle {
   const group = new THREE.Group();
   const disposables: { dispose: () => void }[] = [];
@@ -820,8 +827,14 @@ export function buildStadium3D(
   });
   const seatBackGeo = new THREE.BoxGeometry(0.54, 0.92, 0.14);
   const seatBaseGeo = new THREE.BoxGeometry(0.54, 0.14, 0.52);
-  const seatHomeMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.38 });
-  const seatAwayMat = new THREE.MeshStandardMaterial({ color: 0x00529f, roughness: 0.38 });
+  const seatHomeMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(homeClub?.colors.homePrimary ?? '#f8fafc'),
+    roughness: 0.38,
+  });
+  const seatAwayMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(awayClub?.colors.homePrimary ?? '#00529f'),
+    roughness: 0.38,
+  });
   disposables.push(
     dugoutBackGeo,
     dugoutSideGeo,
@@ -874,9 +887,23 @@ export function buildStadium3D(
   const crewHeadGeo = new THREE.SphereGeometry(0.14, 8, 8);
   const crewArmGeo = new THREE.CylinderGeometry(0.05, 0.045, 0.48, 6);
   const coachSuitMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.55 });
+  const coachHomeMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(homeClub?.colors.coachColor ?? '#0f172a'),
+    roughness: 0.48,
+  });
+  const coachAwayMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(awayClub?.colors.coachColor ?? '#1e293b'),
+    roughness: 0.48,
+  });
   const crewSkinMat = new THREE.MeshStandardMaterial({ color: 0xd9a77e, roughness: 0.62 });
-  const warmSubHomeMat = new THREE.MeshStandardMaterial({ color: 0x00a3ff, roughness: 0.5 });
-  const warmSubAwayMat = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.5 });
+  const warmSubHomeMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(homeClub?.colors.subBibColor ?? '#00a3ff'),
+    roughness: 0.5,
+  });
+  const warmSubAwayMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(awayClub?.colors.subBibColor ?? '#f97316'),
+    roughness: 0.5,
+  });
   const ballBoyMat = new THREE.MeshStandardMaterial({ color: 0x10b981, roughness: 0.55 });
   const camOpMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.58 });
   const medicMat = new THREE.MeshStandardMaterial({ color: 0x06b6d4, roughness: 0.45 });
@@ -890,6 +917,8 @@ export function buildStadium3D(
     crewHeadGeo,
     crewArmGeo,
     coachSuitMat,
+    coachHomeMat,
+    coachAwayMat,
     crewSkinMat,
     warmSubHomeMat,
     warmSubAwayMat,
@@ -952,10 +981,10 @@ export function buildStadium3D(
     op.root.rotation.y = cx < 0 ? Math.PI / 2 : -Math.PI / 2;
   });
 
-  // Two Head Coaches standing & gesturing inside North technical areas
+  // Two Head Coaches wearing their official club-themed technical suits
   const coaches = [
-    { ...buildSidelinePerson(-15.5, -(PITCH_HALF_Z + 2.4), coachSuitMat), baseX: -15.5, baseZ: -(PITCH_HALF_Z + 2.4) },
-    { ...buildSidelinePerson(15.5, -(PITCH_HALF_Z + 2.4), coachSuitMat), baseX: 15.5, baseZ: -(PITCH_HALF_Z + 2.4) },
+    { ...buildSidelinePerson(-15.5, -(PITCH_HALF_Z + 2.4), coachHomeMat), baseX: -15.5, baseZ: -(PITCH_HALF_Z + 2.4) },
+    { ...buildSidelinePerson(15.5, -(PITCH_HALF_Z + 2.4), coachAwayMat), baseX: 15.5, baseZ: -(PITCH_HALF_Z + 2.4) },
   ];
 
   // Four Warm-up Substitutes jogging & stretching near corner touchlines
@@ -1238,7 +1267,7 @@ export function buildStadium3D(
   });
 
   // 4. Multi-Panel LED Perimeter Advertising Boards + Metallic Housing
-  const ledTex = createLedBoardTexture(stadium);
+  const ledTex = createLedBoardTexture(stadium, homeClub, awayClub);
   ledTex.anisotropy = maxAnisotropy;
   const ledMat = new THREE.MeshStandardMaterial({
     map: ledTex,
@@ -1555,7 +1584,7 @@ export function buildStadium3D(
   buildCurvedCorner(PITCH_HALF_X + 2.5, PITCH_HALF_Z + 18, 0, 6, false);
 
   // Two Giant HD Stadium Jumbotrons suspended on West & East roof faces
-  const jumboTex = createJumbotronTexture(stadium);
+  const jumboTex = createJumbotronTexture(stadium, homeClub, awayClub);
   jumboTex.anisotropy = maxAnisotropy;
   const jumboScreenMat = new THREE.MeshBasicMaterial({ map: jumboTex });
   const jumboFrameGeo = new THREE.BoxGeometry(0.8, 7.6, 15.2);
@@ -1652,12 +1681,11 @@ export function buildStadium3D(
 
   const dummy = new THREE.Object3D();
   const color = new THREE.Color();
-  const palette =
-    stadium.id === 'bernabeu_night'
-      ? [0xf8fafc, 0xf8fafc, 0xf8fafc, 0xcfa63a, 0x00529f, 0x1e293b, 0x334155, 0xa50044]
-      : stadium.id === 'camp_nou_evening'
-      ? [0xa50044, 0x004d98, 0xa50044, 0x004d98, 0xfacc15, 0xf8fafc, 0x1e293b, 0x334155]
-      : [0xf8fafc, 0x00529f, 0xa50044, 0x004d98, 0xfacc15, 0x1e293b, 0x334155, 0xf97316];
+  const hP = new THREE.Color(homeClub?.colors.homePrimary ?? '#f8fafc').getHex();
+  const hS = new THREE.Color(homeClub?.colors.homeSecondary ?? '#cfa63a').getHex();
+  const aP = new THREE.Color(awayClub?.colors.homePrimary ?? '#a50044').getHex();
+  const aS = new THREE.Color(awayClub?.colors.homeSecondary ?? '#004d98').getHex();
+  const palette = [hP, hP, hP, hS, aP, aP, aS, 0x1e293b, 0x334155, 0xf8fafc];
   const skinTones = [0xf2c29b, 0xe0ac82, 0xc68b59, 0x8d5524];
   const hairTones = [0x140e0b, 0x2a1d15, 0x453020, 0x6b4b32, 0x8c735b];
   const seatColorHex =
@@ -1760,7 +1788,7 @@ export function buildStadium3D(
   const supCloths = new THREE.InstancedMesh(supClothGeo, supClothMat, supporterFlags.length);
   supPoles.frustumCulled = false;
   supCloths.frustumCulled = false;
-  const flagColors = [0xf8fafc, 0x00a3ff, 0xcfa63a, 0xa50044, 0x004d98];
+  const flagColors = [hP, hS, aP, aS, 0xfacc15];
   supporterFlags.forEach((s, i) => {
     dummy.position.set(s.x, s.y + 0.85, s.z);
     dummy.rotation.set(0.14, s.rotY, 0);
@@ -1840,10 +1868,28 @@ export function buildStadium3D(
   const wallBannerNorthZ = -(PITCH_HALF_Z + 8.6);
   const wallBannerSideX = PITCH_HALF_X + 8.3;
   const bannerSpecs = [
-    { title: 'CR7 #7 • HALA MADRID', bg: '#0A1935', fg: '#F8FAFC', accent: '#D4AF37', x: -38, y: 8.6, z: wallBannerNorthZ, rotY: 0 },
-    { title: 'IBRAHIM KLASRA FC', bg: '#081226', fg: '#38BDF8', accent: '#00A3FF', x: 0, y: 9.2, z: wallBannerNorthZ, rotY: 0 },
-    { title: 'VISCA BARÇA • 1899', bg: '#4C0526', fg: '#FACC15', accent: '#004D98', x: 38, y: 8.6, z: wallBannerNorthZ, rotY: 0 },
-    { title: 'IK FC 2026 STADIUM', bg: '#0B162C', fg: '#FFFFFF', accent: '#00A3FF', x: -wallBannerSideX, y: 8.5, z: 0, rotY: Math.PI / 2 },
+    {
+      title: `${homeClub?.name.toUpperCase() ?? 'REAL MADRID'} • ${homeClub?.shortCode ?? 'RMA'}`,
+      bg: '#0A1935',
+      fg: '#F8FAFC',
+      accent: homeClub?.colors.homeAccent ?? '#D4AF37',
+      x: -38,
+      y: 8.6,
+      z: wallBannerNorthZ,
+      rotY: 0,
+    },
+    { title: 'IKFC 2027 • IBRAHIM KLASRA', bg: '#081226', fg: '#38BDF8', accent: '#00A3FF', x: 0, y: 9.2, z: wallBannerNorthZ, rotY: 0 },
+    {
+      title: `${awayClub?.name.toUpperCase() ?? 'FC BARCELONA'} • ${awayClub?.shortCode ?? 'FCB'}`,
+      bg: '#1A1128',
+      fg: '#FACC15',
+      accent: awayClub?.colors.homeAccent ?? '#004D98',
+      x: 38,
+      y: 8.6,
+      z: wallBannerNorthZ,
+      rotY: 0,
+    },
+    { title: 'IKFC 2027 STADIUM', bg: '#0B162C', fg: '#FFFFFF', accent: '#00A3FF', x: -wallBannerSideX, y: 8.5, z: 0, rotY: Math.PI / 2 },
     { title: 'MADE BY IBRAHIM KLASRA', bg: '#0B162C', fg: '#D4AF37', accent: '#38BDF8', x: wallBannerSideX, y: 8.5, z: 0, rotY: -Math.PI / 2 },
   ];
   const wallBannerGeo = new THREE.PlaneGeometry(14.5, 2.2);
@@ -1870,7 +1916,7 @@ export function buildStadium3D(
     opacity: 0.55,
     roughness: 0.2,
   });
-  const extGateSignTex = createTeamBannerTexture('IK FC 2026 ARENA • WELCOME', '#071022', '#FFFFFF', '#00A3FF');
+  const extGateSignTex = createTeamBannerTexture('IKFC 2027 ARENA • WELCOME', '#071022', '#FFFFFF', '#00A3FF');
   const extGateSignMat = new THREE.MeshBasicMaterial({ map: extGateSignTex });
   const extGateSignGeo = new THREE.PlaneGeometry(24, 3.6);
   const extTurnstileGeo = new THREE.BoxGeometry(3.2, 4.6, 2.4);

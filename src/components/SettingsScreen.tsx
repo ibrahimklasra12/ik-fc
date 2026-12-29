@@ -7,10 +7,16 @@ import {
   GameSettings,
   GraphicsQuality,
 } from '../types/game';
+import { UpdateCheckState } from '../hooks/usePWAInstall';
 import { soundFx } from '../utils/soundFx';
 
 interface SettingsScreenProps {
   settings: GameSettings;
+  isInstalled?: boolean;
+  updateState?: UpdateCheckState;
+  updateMessage?: string;
+  onCheckUpdates?: () => void;
+  onApplyUpdate?: () => void;
   onUpdateSettings: (patch: Partial<GameSettings>) => void;
   onResetDefaults: () => void;
   onBack: () => void;
@@ -18,6 +24,11 @@ interface SettingsScreenProps {
 
 export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   settings,
+  isInstalled,
+  updateState,
+  updateMessage,
+  onCheckUpdates,
+  onApplyUpdate,
   onUpdateSettings,
   onResetDefaults,
   onBack,
@@ -116,55 +127,19 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             </div>
           </div>
 
-          {/* Auto Player Control */}
-          <div className="flex flex-col gap-gutter-sm">
-            <label className="font-label text-label-sm text-metallic-silver uppercase tracking-wider">
-              Auto Player Control
-            </label>
-            <div className="grid grid-cols-2 gap-gutter-sm">
-              {([
-                {
-                  enabled: true,
-                  label: 'ON (Auto Control)',
-                  desc: 'Automatically select the teammate who receives or controls the ball. Manual Q / PLAYER SWITCH always active.',
-                },
-                {
-                  enabled: false,
-                  label: 'OFF (Manual Lock)',
-                  desc: 'Keep the manually selected player until you press Q or PLAYER SWITCH.',
-                },
-              ]).map((mode) => {
-                const isAutoEnabled =
-                  settings.autoPlayerControl ?? settings.switchMode !== 'manual_only';
-                const active = isAutoEnabled === mode.enabled;
-                return (
-                  <button
-                    key={String(mode.enabled)}
-                    type="button"
-                    onClick={() => {
-                      soundFx.playClick();
-                      onUpdateSettings({
-                        autoPlayerControl: mode.enabled,
-                        switchMode: mode.enabled ? 'manual_auto' : 'manual_only',
-                      });
-                    }}
-                    className={`rounded-md p-gutter-md border text-left transition-colors cursor-pointer ${
-                      active
-                        ? 'bg-dark-surface-container-high border-2 border-electric-blue'
-                        : 'bg-dark-surface-container-low border-dark-outline-variant hover:border-electric-blue'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-title text-sm text-dark-on-surface uppercase">{mode.label}</span>
-                      {active && (
-                        <span className="font-label text-[10px] text-electric-blue uppercase">Active</span>
-                      )}
-                    </div>
-                    <p className="font-body text-xs text-dark-on-surface-variant mt-1">{mode.desc}</p>
-                  </button>
-                );
-              })}
+          {/* Player Switching Mode — Locked to Manual Only */}
+          <div className="rounded-md bg-dark-surface-container-low border border-electric-blue/60 p-gutter-md flex items-center justify-between gap-3">
+            <div>
+              <span className="font-label text-label-sm text-electric-blue uppercase tracking-wider">
+                Player Switching: Manual Only
+              </span>
+              <p className="font-body text-xs text-dark-on-surface-variant mt-1">
+                Automatic player switching is completely disabled. Control stays locked to your selected player until you tap Change Player or press Q.
+              </p>
             </div>
+            <span className="px-3 py-1 rounded-sm bg-pitch-green text-dark-on-primary-container font-label text-label-sm uppercase shrink-0">
+              Locked
+            </span>
           </div>
 
           {/* Two-Thumb Touch Overlay & Button Scale */}
@@ -252,28 +227,53 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             </h3>
           </div>
 
-          {/* Sound Volume Slider */}
-          <div className="rounded-md bg-dark-surface-container-low border border-dark-outline-variant p-gutter-md flex flex-col gap-2">
-            <div className="flex items-center justify-between">
-              <span className="font-label text-label-sm text-metallic-silver uppercase tracking-wider">
-                Master Audio Volume
-              </span>
-              <span className="font-mono text-sm text-electric-blue tabular-nums">
-                {settings.soundEnabled ? `${Math.round(settings.masterVolume * 100)}%` : 'MUTED'}
-              </span>
+          {/* Master SFX & Background Music Volume Sliders */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm">
+            <div className="rounded-md bg-dark-surface-container-low border border-dark-outline-variant p-gutter-md flex flex-col gap-2">
+              <div className="flex items-center justify-between">
+                <span className="font-label text-label-sm text-metallic-silver uppercase tracking-wider">
+                  Match SFX Volume
+                </span>
+                <span className="font-mono text-sm text-electric-blue tabular-nums">
+                  {settings.soundEnabled ? `${Math.round(settings.masterVolume * 100)}%` : 'MUTED'}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={Math.round(settings.masterVolume * 100)}
+                onChange={(e) => {
+                  const vol = Number(e.target.value) / 100;
+                  onUpdateSettings({ masterVolume: vol, soundEnabled: vol > 0 });
+                }}
+                aria-label="Master Audio Volume"
+                className="w-full accent-[#00A3FF] cursor-pointer"
+              />
             </div>
-            <input
-              type="range"
-              min={0}
-              max={100}
-              value={Math.round(settings.masterVolume * 100)}
-              onChange={(e) => {
-                const vol = Number(e.target.value) / 100;
-                onUpdateSettings({ masterVolume: vol, soundEnabled: vol > 0 });
-              }}
-              aria-label="Master Audio Volume"
-              className="w-full accent-[#00A3FF] cursor-pointer"
-            />
+
+            <div className="rounded-md bg-dark-surface-container-low border border-dark-outline-variant p-gutter-md flex flex-col gap-2">
+              <div className="flex items-center justify-between">
+                <span className="font-label text-label-sm text-metallic-silver uppercase tracking-wider">
+                  Music Volume
+                </span>
+                <span className="font-mono text-sm text-amber-300 tabular-nums">
+                  {settings.soundEnabled ? `${Math.round((settings.musicVolume ?? 0.55) * 100)}%` : 'MUTED'}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={Math.round((settings.musicVolume ?? 0.55) * 100)}
+                onChange={(e) => {
+                  const vol = Number(e.target.value) / 100;
+                  onUpdateSettings({ musicVolume: vol });
+                }}
+                aria-label="Background Music Volume"
+                className="w-full accent-[#FACC15] cursor-pointer"
+              />
+            </div>
           </div>
 
           {/* Difficulty */}
@@ -339,18 +339,24 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               },
               {
                 key: 'slowMoReplayEnabled' as const,
-                title: 'Auto Slow-Mo Goal Replay',
-                desc: '0.35x broadcast replay & signature celebration after confirmed goals.',
+                title: 'Multi-Angle Goal Replay',
+                desc: 'Smooth stadium, close-up & goal-line replay angles after goals.',
                 icon: 'videocam',
               },
               {
+                key: 'replayAnnouncerEnabled' as const,
+                title: 'Goal Replay Announcer',
+                desc: 'Short excited voice call during goal replays only (never live play).',
+                icon: 'campaign',
+              },
+              {
                 key: 'soundEnabled' as const,
-                title: 'Match Audio & Whistle FX',
-                desc: 'Crowd goal horn, ball kicks, referee whistle, and VAR alerts.',
+                title: 'Match Audio, Music & Crowd FX',
+                desc: 'Tournament soundtrack, stadium crowd, ball kicks, whistle & goal horn.',
                 icon: 'volume_up',
               },
             ].map((item) => {
-              const active = settings[item.key];
+              const active = settings[item.key] ?? true;
               return (
                 <button
                   key={item.key}
@@ -383,6 +389,30 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               );
             })}
           </div>
+
+          {onCheckUpdates && (
+            <div className="rounded-md bg-dark-surface-container-low border border-dark-outline-variant p-gutter-md flex items-center justify-between gap-3">
+              <div>
+                <div className="font-label text-xs text-electric-blue uppercase tracking-wider">
+                  IKFC 2027 App Updates
+                </div>
+                <div className="font-body text-xs text-dark-on-surface-variant mt-0.5">
+                  {updateMessage || (isInstalled ? 'Installed for offline play. Check anytime for new updates.' : 'Checks for newer offline builds without erasing saved data.')}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  soundFx.playClick();
+                  if (updateState === 'available' && onApplyUpdate) onApplyUpdate();
+                  else onCheckUpdates();
+                }}
+                className="px-3 py-2 rounded bg-electric-blue/15 border border-electric-blue text-electric-blue font-label text-[11px] uppercase whitespace-nowrap cursor-pointer hover:bg-electric-blue/25"
+              >
+                {updateState === 'available' ? 'Install Update' : updateState === 'checking' ? 'Checking...' : 'Check Updates'}
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="flex items-center gap-gutter-sm pt-2">

@@ -12,7 +12,7 @@ export default defineConfig(() => {
       react(),
       tailwindcss(),
       VitePWA({
-        registerType: 'autoUpdate',
+        registerType: 'prompt',
         includeAssets: [
           'favicon.svg',
           'apple-touch-icon.png',
@@ -26,10 +26,10 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/ik-fc/',
-          name: 'IK FC 2026 Ultimate Edition',
-          short_name: 'IK FC 2026',
+          name: 'IKFC 2027',
+          short_name: 'IKFC 2027',
           description:
-            '3D broadcast football simulation featuring Cristiano Ronaldo & Lionel Messi, Real Madrid vs FC Barcelona, manual player switching, set pieces, and offline play.',
+            'IKFC 2027 — Made by Ibrahim Klasra. Premium 3D broadcast football with 8 authentic clubs, real kits, manual switching, smart teammate AI, cinematic replays, and full offline play.',
           theme_color: '#080E1D',
           background_color: '#080E1D',
           display: 'standalone',
@@ -42,11 +42,13 @@ export default defineConfig(() => {
               src: '/ik-fc/pwa-192x192.png',
               sizes: '192x192',
               type: 'image/png',
+              purpose: 'any',
             },
             {
               src: '/ik-fc/pwa-512x512.png',
               sizes: '512x512',
               type: 'image/png',
+              purpose: 'any',
             },
             {
               src: '/ik-fc/pwa-maskable-512x512.png',
@@ -57,6 +59,7 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          cleanupOutdatedCaches: true,
           globPatterns: ['**/*.{js,css,html,ico,png,jpg,svg,webp,woff,woff2,glb,wasm}'],
           maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
           runtimeCaching: [

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import { ClubId, KitVariant } from '../types/game';
+import { CLUBS } from '../data/gameData';
 import { LoadedPlayerAssets } from './playerAssetLoader';
 import type { CelebrationType, FacialExpression } from './celebrationSystem';
 
@@ -1406,12 +1407,15 @@ function createKitShirtTexture(
   ctx.save();
   ctx.scale(texSize / size, texSize / size);
 
-  let base = '#FAFCFF';
-  let stripe = '#EEF3FA';
-  let accent = '#CFA63A';
-  let numColor = '#111827';
-  let numOutline = '#CFA63A';
-  let sponsorColor = '#111827';
+  const club = CLUBS[app.clubId] ?? CLUBS.real_madrid;
+  const cc = club.colors;
+
+  let base = cc.homePrimary;
+  let stripe = cc.homeSecondary;
+  let accent = cc.homeAccent;
+  let numColor = cc.homeText;
+  let numOutline = cc.homeAccent;
+  let sponsorColor = cc.homeText;
 
   if (app.playerId === 'referee') {
     base = '#1E293B';
@@ -1421,61 +1425,77 @@ function createKitShirtTexture(
     numOutline = '#000000';
     sponsorColor = '#FACC15';
   } else if (app.isGk) {
-    base = app.clubId === 'real_madrid' ? '#10B981' : '#F59E0B';
-    stripe = app.clubId === 'real_madrid' ? '#047857' : '#D97706';
+    base = cc.gkPrimary;
+    stripe = cc.gkAccent;
     accent = '#080E1D';
     numColor = '#FFFFFF';
     numOutline = '#080E1D';
     sponsorColor = '#FFFFFF';
-  } else if (app.clubId === 'real_madrid') {
-    if (app.kitVariant === 'home') {
-      base = '#FAFCFF';
-      stripe = '#EDF2FA';
-      accent = '#CFA63A';
-      numColor = '#111827';
-      numOutline = '#CFA63A';
-      sponsorColor = '#111827';
-    } else {
-      base = '#0F172A';
-      stripe = '#1E293B';
-      accent = '#00A3FF';
-      numColor = '#F8FAFC';
-      numOutline = '#00A3FF';
-      sponsorColor = '#F8FAFC';
-    }
-  } else {
-    if (app.kitVariant === 'home') {
-      base = '#9E003F';
-      stripe = '#004B96';
-      accent = '#FACC15';
-      numColor = '#FACC15';
-      numOutline = '#081226';
-      sponsorColor = '#FACC15';
-    } else {
-      base = '#0F172A';
-      stripe = '#1E293B';
-      accent = '#38BDF8';
-      numColor = '#38BDF8';
-      numOutline = '#081226';
-      sponsorColor = '#F8FAFC';
-    }
+  } else if (app.kitVariant === 'away') {
+    base = cc.awayPrimary;
+    stripe = cc.awaySecondary;
+    accent = cc.awayAccent;
+    numColor = cc.awayText;
+    numOutline = cc.awayAccent;
+    sponsorColor = cc.awayText;
   }
 
   ctx.fillStyle = base;
   ctx.fillRect(0, 0, size, size);
 
-  if (!app.isGk && app.playerId !== 'referee' && app.clubId === 'fc_barcelona' && app.kitVariant === 'home') {
-    // Authentic 2011-12 Blaugrana stripes with refined thin tonal pinstripe seams
-    for (let x = 0; x < size; x += 192) {
+  if (!app.isGk && app.playerId !== 'referee' && app.kitVariant === 'home') {
+    if (club.kitPattern === 'vertical_stripes') {
+      // Authentic vertical stripes (Barcelona Blaugrana, Inter Nerazzurri)
+      for (let x = 0; x < size; x += 192) {
+        ctx.fillStyle = stripe;
+        ctx.fillRect(x, 0, 96, size);
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.16)';
+        ctx.fillRect(x, 0, 4, size);
+        ctx.fillRect(x + 92, 0, 4, size);
+      }
+    } else if (club.kitPattern === 'center_stripe') {
+      // Classic PSG Hechter central vertical stripe with crisp white borders
+      ctx.fillStyle = accent;
+      ctx.fillRect(1088, 0, 344, size);
       ctx.fillStyle = stripe;
-      ctx.fillRect(x, 0, 96, size);
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.16)';
-      ctx.fillRect(x, 0, 4, size);
-      ctx.fillRect(x + 92, 0, 4, size);
+      ctx.fillRect(1136, 0, 248, size);
+      // Mirror on back panel
+      ctx.fillStyle = accent;
+      ctx.fillRect(308, 0, 344, size);
+      ctx.fillStyle = stripe;
+      ctx.fillRect(356, 0, 248, size);
+    } else if (club.kitPattern === 'contrast_sleeves') {
+      // Classic Arsenal white contrast sleeves
+      ctx.fillStyle = stripe;
+      ctx.fillRect(0, 0, 740, 860);
+      ctx.fillRect(1420, 1260, 628, 788);
+      ctx.fillStyle = accent;
+      ctx.fillRect(284, 810, 390, 34);
+    } else if (club.kitPattern === 'diagonal_band') {
+      ctx.save();
+      ctx.fillStyle = stripe;
+      ctx.beginPath();
+      ctx.moveTo(860, 180);
+      ctx.lineTo(1060, 180);
+      ctx.lineTo(1760, 1680);
+      ctx.lineTo(1560, 1680);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    } else {
+      // Subtle tonal athletic jacquard micro-stripes
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
+      for (let x = 0; x < size; x += 64) {
+        ctx.fillRect(x, 0, 12, size);
+      }
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.04)';
+      for (let x = 32; x < size; x += 64) {
+        ctx.fillRect(x, 0, 10, size);
+      }
     }
   } else {
-    // Breathable athletic jacquard micro-stripes
-    ctx.fillStyle = stripe;
+    // Breathable athletic jacquard micro-stripes for away/GK/ref
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.045)';
     for (let x = 0; x < size; x += 64) {
       ctx.fillRect(x, 0, 12, size);
     }
@@ -1496,41 +1516,39 @@ function createKitShirtTexture(
     ctx.restore();
   }
 
-  // Collar, Cuff & 2011-12 Signature Triple Gold Shoulder Stripes (scaled to 2048px)
-  if (app.clubId === 'real_madrid' && app.kitVariant === 'home' && !app.isGk && app.playerId !== 'referee') {
+  // Collar, Cuff & Signature Shoulder Trim
+  if (!app.isGk && app.playerId !== 'referee') {
     ctx.strokeStyle = accent;
-    ctx.lineWidth = 28;
+    ctx.lineWidth = app.clubId === 'real_madrid' && app.kitVariant === 'home' ? 28 : 24;
     ctx.beginPath();
     ctx.arc(1264, 164, 236, 0.15, Math.PI - 0.15);
     ctx.stroke();
     ctx.fillStyle = accent;
-    ctx.fillRect(284, 810, 390, 36);
+    ctx.fillRect(284, 810, 390, 34);
 
-    ctx.save();
-    ctx.translate(420, 280);
-    ctx.rotate(-0.42);
-    [-32, 0, 32].forEach((off) => {
-      ctx.fillStyle = accent;
-      ctx.fillRect(-380, off - 8, 680, 16);
-    });
-    ctx.restore();
+    if (
+      (app.clubId === 'real_madrid' || app.clubId === 'bayern_munich' || app.clubId === 'man_city') &&
+      app.kitVariant === 'home'
+    ) {
+      const shoulderStripeColor = app.clubId === 'real_madrid' ? accent : '#FFFFFF';
+      ctx.save();
+      ctx.translate(420, 280);
+      ctx.rotate(-0.42);
+      [-32, 0, 32].forEach((off) => {
+        ctx.fillStyle = shoulderStripeColor;
+        ctx.fillRect(-380, off - 8, 680, 16);
+      });
+      ctx.restore();
 
-    ctx.save();
-    ctx.translate(1280, 1730);
-    ctx.rotate(0.42);
-    [-32, 0, 32].forEach((off) => {
-      ctx.fillStyle = accent;
-      ctx.fillRect(-380, off - 8, 680, 16);
-    });
-    ctx.restore();
-  } else if (app.clubId === 'fc_barcelona' && app.kitVariant === 'home' && !app.isGk && app.playerId !== 'referee') {
-    ctx.strokeStyle = accent;
-    ctx.lineWidth = 24;
-    ctx.beginPath();
-    ctx.arc(1264, 164, 236, 0.15, Math.PI - 0.15);
-    ctx.stroke();
-    ctx.fillStyle = accent;
-    ctx.fillRect(284, 810, 390, 32);
+      ctx.save();
+      ctx.translate(1280, 1730);
+      ctx.rotate(0.42);
+      [-32, 0, 32].forEach((off) => {
+        ctx.fillStyle = shoulderStripeColor;
+        ctx.fillRect(-380, off - 8, 680, 16);
+      });
+      ctx.restore();
+    }
   }
 
   // Double-needle stitch seam lines across collar, raglan shoulders, cuffs & hem for sharp AAA close-up detail
@@ -1561,7 +1579,12 @@ function createKitShirtTexture(
     // Embroidered Woven Club Crest on Left Chest (UV: x=1448, y=560 in 2048px)
     const cx = 1448;
     const cy = 560;
-    ctx.fillStyle = app.clubId === 'real_madrid' ? '#FFFFFF' : '#004B96';
+    ctx.fillStyle =
+      app.clubId === 'real_madrid'
+        ? '#FFFFFF'
+        : app.clubId === 'fc_barcelona'
+        ? '#004B96'
+        : cc.homePrimary;
     ctx.beginPath();
     ctx.arc(cx, cy, 72, 0, Math.PI * 2);
     ctx.fill();
@@ -1604,8 +1627,8 @@ function createKitShirtTexture(
       ctx.font = '900 26px Archivo, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('MCF', cx, cy + 2);
-    } else {
+      ctx.fillText('RMA', cx, cy + 2);
+    } else if (app.clubId === 'fc_barcelona') {
       // FC Barcelona shield quadrants: St. George Cross, Senyera stripes, Blaugrana + golden ball
       ctx.fillStyle = '#FFFFFF';
       ctx.fillRect(cx - 48, cy - 48, 48, 44);
@@ -1634,17 +1657,37 @@ function createKitShirtTexture(
       ctx.beginPath();
       ctx.arc(cx, cy + 26, 12, 0, Math.PI * 2);
       ctx.fill();
+    } else {
+      // Bespoke club shield crest for Manchester City, Bayern, Liverpool, PSG, Arsenal, Inter Milan
+      ctx.fillStyle = cc.homeSecondary;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 48, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = cc.homePrimary;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 38, 0, Math.PI * 2);
+      ctx.fill();
+      // Gold top stars
+      ctx.fillStyle = cc.homeAccent;
+      ctx.beginPath();
+      ctx.arc(cx, cy - 58, 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = cc.homeText;
+      ctx.font = '900 24px Archivo, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(club.shortCode, cx, cy + 2);
     }
 
     // Crisp Front Chest Sponsor with sharp tracking
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = sponsorColor;
-    ctx.font = '900 92px Archivo, sans-serif';
-    ctx.fillText(app.clubId === 'real_madrid' ? 'IK 2026' : 'EL CLÁSICO', 1260, 824);
+    ctx.font = '900 84px Archivo, sans-serif';
+    ctx.fillText('IKFC 2027', 1260, 824);
     ctx.fillStyle = accent;
-    ctx.font = '800 44px Archivo, sans-serif';
-    ctx.fillText(app.clubId === 'real_madrid' ? 'MADRID 11–12' : 'FCB 11–12', 1260, 914);
+    ctx.font = '800 42px Archivo, sans-serif';
+    ctx.fillText(`${club.shortCode} • ${club.name.toUpperCase().slice(0, 14)}`, 1260, 914);
 
     // Authentic lower-hem jock-tag patch for stars
     if (isStar) {
@@ -1914,28 +1957,28 @@ export function createFootballerRig(
   const clonedModel = cloneSkeleton(assets.scene) as THREE.Group;
   modelGroup.add(clonedModel);
 
+  const clubCfg = CLUBS[app.clubId] ?? CLUBS.real_madrid;
   const shortsHex =
     app.playerId === 'referee' || app.isGk
       ? '#111827'
-      : app.clubId === 'real_madrid'
-      ? app.kitVariant === 'home'
-        ? '#FAFCFF'
-        : '#0F172A'
       : app.kitVariant === 'home'
-      ? '#004B96'
-      : '#0F172A';
+      ? clubCfg.colors.homeShorts
+      : clubCfg.colors.awayShorts;
 
-  const socksHex = shortsHex;
+  const socksHex =
+    app.playerId === 'referee' || app.isGk
+      ? '#111827'
+      : app.kitVariant === 'home'
+      ? clubCfg.colors.homeSocks
+      : clubCfg.colors.awaySocks;
   const accentHex =
     app.playerId === 'referee'
       ? '#FACC15'
-      : app.clubId === 'real_madrid'
-      ? app.kitVariant === 'home'
-        ? '#CFA63A'
-        : '#00A3FF'
+      : app.isGk
+      ? clubCfg.colors.gkAccent
       : app.kitVariant === 'home'
-      ? '#9E003F'
-      : '#38BDF8';
+      ? clubCfg.colors.homeAccent
+      : clubCfg.colors.awayAccent;
 
   const bootHex =
     app.playerId === 'ronaldo'
@@ -2183,12 +2226,12 @@ export function createFootballerRig(
     const gloveGeo = new THREE.SphereGeometry(5.6, 14, 12);
     const cuffGeo = new THREE.CylinderGeometry(4.4, 4.2, 6.2, 12);
     const gloveMat = new THREE.MeshPhysicalMaterial({
-      color: app.clubId === 'real_madrid' ? 0xf8fafc : 0xfef3c7,
+      color: app.clubId === 'real_madrid' ? 0xf8fafc : new THREE.Color(clubCfg.colors.homeSecondary),
       roughness: 0.42,
       clearcoat: 0.25,
     });
     const cuffMat = new THREE.MeshStandardMaterial({
-      color: app.clubId === 'real_madrid' ? 0x10b981 : 0xf59e0b,
+      color: new THREE.Color(clubCfg.colors.gkPrimary),
       roughness: 0.52,
     });
     disposables.push(gloveGeo, cuffGeo, gloveMat, cuffMat);
@@ -2346,13 +2389,11 @@ export function createFootballerRig(
     shirtColorHex:
       app.playerId === 'referee'
         ? '#111827'
-        : app.clubId === 'real_madrid'
-        ? app.kitVariant === 'home'
-          ? '#F8FAFC'
-          : '#0F172A'
+        : app.isGk
+        ? clubCfg.colors.gkPrimary
         : app.kitVariant === 'home'
-        ? '#004B96'
-        : '#38BDF8',
+        ? clubCfg.colors.homePrimary
+        : clubCfg.colors.awayPrimary,
     currentExpression,
     setExpression: setExpressionFn,
     setShirtless: setShirtlessFn,

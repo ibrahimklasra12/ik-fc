@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { CLUBS, PLAYERS } from '../data/gameData';
+import { CLUB_ORDER, CLUBS, PLAYERS } from '../data/gameData';
 import { ClubId, FormationId, KitVariant, MatchSelection, PlayerProfile } from '../types/game';
 import { soundFx } from '../utils/soundFx';
 
@@ -92,16 +92,29 @@ export const TeamSelection: React.FC<TeamSelectionProps> = ({
   const handleSelectClub = (clubId: ClubId) => {
     soundFx.playConfirm();
     setSwapCandidateId(null);
-    const clubDefaultFormation = CLUBS[clubId].defaultFormation;
-    const clubStar = clubId === 'real_madrid' ? 'ronaldo' : 'messi';
+    const clubCfg = CLUBS[clubId];
+    const clubStar = clubId === 'fc_barcelona' ? 'messi' : 'ronaldo';
+    const nextOpp: ClubId =
+      selection.opponentClub && selection.opponentClub !== clubId
+        ? selection.opponentClub
+        : clubId === 'real_madrid'
+        ? 'fc_barcelona'
+        : 'real_madrid';
     const { starters: nextStarters } = getClubLineupAndBench(clubId);
     onUpdateSelection({
       userClub: clubId,
+      opponentClub: nextOpp,
       featuredSuperstar: clubStar,
-      captainId: clubStar,
-      formation: clubDefaultFormation,
+      captainId: clubId === 'real_madrid' ? 'ronaldo' : clubId === 'fc_barcelona' ? 'messi' : clubCfg.captainId,
+      formation: clubCfg.defaultFormation,
       userLineupIds: nextStarters.map((p) => p.id),
     });
+  };
+
+  const handleSelectOpponent = (oppId: ClubId) => {
+    if (oppId === selection.userClub) return;
+    soundFx.playClick();
+    onUpdateSelection({ opponentClub: oppId });
   };
 
   const handleKitToggle = (kit: KitVariant) => {
@@ -157,17 +170,17 @@ export const TeamSelection: React.FC<TeamSelectionProps> = ({
         <div className="rounded-lg bg-dark-surface-container/95 border border-dark-outline-variant p-gutter-lg flex flex-col gap-gutter-md">
           <div className="flex items-center justify-between">
             <span className="font-label text-label-sm text-electric-blue uppercase tracking-widest">
-              Club Selection • 2011–12
+              IKFC 2027 • 8 Authentic Clubs
             </span>
-            <span className="font-mono text-mono-sm text-metallic-silver">EL CLÁSICO</span>
+            <span className="font-mono text-mono-sm text-metallic-silver">{userClub.shortCode}</span>
           </div>
 
           <h2 className="font-headline text-headline-lg text-dark-on-surface uppercase tracking-tight">
             Choose Your Club
           </h2>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md">
-            {(['real_madrid', 'fc_barcelona'] as ClubId[]).map((clubId) => {
+          <div className="grid grid-cols-2 gap-2 max-h-[270px] overflow-y-auto pr-1">
+            {CLUB_ORDER.map((clubId) => {
               const club = CLUBS[clubId];
               const isSelected = selection.userClub === clubId;
               return (
@@ -175,15 +188,15 @@ export const TeamSelection: React.FC<TeamSelectionProps> = ({
                   key={clubId}
                   type="button"
                   onClick={() => handleSelectClub(clubId)}
-                  className={`text-left rounded-md p-gutter-md transition-all duration-120 ease-out flex flex-col justify-between gap-gutter-md cursor-pointer ${
+                  className={`text-left rounded-md p-2.5 transition-all duration-120 ease-out flex flex-col gap-1.5 cursor-pointer ${
                     isSelected
                       ? 'bg-dark-surface-container-high border-2 border-electric-blue'
                       : 'bg-dark-surface-container-low border border-dark-outline-variant hover:border-electric-blue'
                   }`}
                 >
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-1">
                     <div
-                      className="w-10 h-10 rounded-sm border border-dark-outline-variant flex items-center justify-center font-display text-sm font-extrabold"
+                      className="w-8 h-8 rounded-sm border border-white/30 flex items-center justify-center font-display text-[11px] font-extrabold shrink-0"
                       style={{
                         backgroundColor: club.colors.homePrimary,
                         color: club.colors.homeText,
@@ -191,33 +204,52 @@ export const TeamSelection: React.FC<TeamSelectionProps> = ({
                     >
                       {club.shortCode}
                     </div>
-                    {isSelected && (
-                      <span className="px-2 py-0.5 rounded-sm bg-electric-blue text-dark-on-primary-container font-label text-label-sm uppercase">
-                        Active
-                      </span>
-                    )}
+                    <div className="flex items-center gap-0.5">
+                      <span className="w-2.5 h-2.5 rounded-xs border border-white/25" style={{ backgroundColor: club.colors.homePrimary }} />
+                      <span className="w-2.5 h-2.5 rounded-xs border border-white/25" style={{ backgroundColor: club.colors.homeShorts }} />
+                      <span className="w-2.5 h-2.5 rounded-xs border border-white/25" style={{ backgroundColor: club.colors.homeSocks }} />
+                    </div>
                   </div>
                   <div>
-                    <h3 className="font-title text-title-md text-dark-on-surface uppercase">{club.name}</h3>
-                    <p className="font-body text-body-md text-dark-on-surface-variant">{club.manager}</p>
+                    <h3 className="font-title text-xs text-dark-on-surface uppercase truncate">{club.name}</h3>
+                    <p className="font-body text-[10px] text-dark-on-surface-variant truncate">{club.manager}</p>
                   </div>
-                  <div className="grid grid-cols-3 gap-1 pt-2 border-t border-dark-outline-variant/60 text-center">
-                    <div>
-                      <div className="text-[11px] font-label text-dark-on-surface-variant">ATT</div>
-                      <div className="font-mono text-title-md text-dark-on-surface tabular-nums">{club.ratings.att}</div>
-                    </div>
-                    <div>
-                      <div className="text-[11px] font-label text-dark-on-surface-variant">MID</div>
-                      <div className="font-mono text-title-md text-dark-on-surface tabular-nums">{club.ratings.mid}</div>
-                    </div>
-                    <div>
-                      <div className="text-[11px] font-label text-dark-on-surface-variant">DEF</div>
-                      <div className="font-mono text-title-md text-dark-on-surface tabular-nums">{club.ratings.def}</div>
-                    </div>
+                  <div className="flex items-center justify-between text-[10px] font-mono text-metallic-silver pt-1 border-t border-dark-outline-variant/50">
+                    <span>ATT {club.ratings.att}</span>
+                    <span>MID {club.ratings.mid}</span>
+                    <span>DEF {club.ratings.def}</span>
                   </div>
                 </button>
               );
             })}
+          </div>
+
+          {/* Opponent Club Selector */}
+          <div className="pt-2 border-t border-dark-outline-variant/60 flex flex-col gap-1.5">
+            <span className="font-label text-[11px] text-metallic-silver uppercase tracking-wider">
+              Opponent Club: <strong className="text-white">{CLUBS[selection.opponentClub && selection.opponentClub !== selection.userClub ? selection.opponentClub : (selection.userClub === 'real_madrid' ? 'fc_barcelona' : 'real_madrid')].name}</strong>
+            </span>
+            <div className="flex flex-wrap gap-1.5">
+              {CLUB_ORDER.filter((cid) => cid !== selection.userClub).map((cid) => {
+                const opp = CLUBS[cid];
+                const activeOpp = (selection.opponentClub ?? (selection.userClub === 'real_madrid' ? 'fc_barcelona' : 'real_madrid')) === cid;
+                return (
+                  <button
+                    key={cid}
+                    type="button"
+                    onClick={() => handleSelectOpponent(cid)}
+                    className={`px-2 py-1 rounded border font-mono text-[10px] uppercase cursor-pointer transition-colors flex items-center gap-1 ${
+                      activeOpp
+                        ? 'bg-amber-400/20 border-amber-400 text-amber-200 font-bold'
+                        : 'bg-dark-surface-container-low border-dark-outline-variant text-metallic-silver hover:border-electric-blue'
+                    }`}
+                  >
+                    <span className="w-2 h-2 rounded-full border border-white/40" style={{ backgroundColor: opp.colors.homePrimary }} />
+                    <span>{opp.shortCode}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
 

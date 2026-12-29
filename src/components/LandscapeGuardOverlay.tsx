@@ -29,7 +29,7 @@ export const LandscapeGuardOverlay: React.FC<LandscapeGuardOverlayProps> = ({
 
       <div className="max-w-sm flex flex-col gap-2">
         <span className="font-label text-xs uppercase tracking-[0.22em] text-electric-blue">
-          IK FC 2026 • Horizontal Pitch View
+          IKFC 2027 • Horizontal Pitch View
         </span>
         <h2
           id="landscape-required-heading"

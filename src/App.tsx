@@ -28,6 +28,7 @@ import {
   ScreenId,
   SuperstarId,
 } from './types/game';
+import { musicEngine } from './utils/musicEngine';
 import { soundFx } from './utils/soundFx';
 
 const SETTINGS_STORAGE_KEY = 'ik_fc_2026_settings_v3';
@@ -36,6 +37,7 @@ const CAREER_STORAGE_KEY = 'ik_fc_2026_career_v1';
 
 const DEFAULT_SELECTION: MatchSelection = {
   userClub: 'real_madrid',
+  opponentClub: 'fc_barcelona',
   featuredSuperstar: 'ronaldo',
   captainId: 'ronaldo',
   homeKit: 'home',
@@ -68,14 +70,28 @@ export default function App() {
     downloadProgress,
     promptInstall,
     downloadOfflineGame,
+    updateState,
+    updateProgress,
+    updateMessage,
+    checkForUpdates,
+    applyUpdate,
+    dismissUpdateNotice,
   } = usePWAInstall();
 
-  const [settings, setSettings] = useState<GameSettings>(() =>
-    loadStored(SETTINGS_STORAGE_KEY, DEFAULT_SETTINGS)
-  );
-  const [selection, setSelection] = useState<MatchSelection>(() =>
-    loadStored(SELECTION_STORAGE_KEY, DEFAULT_SELECTION)
-  );
+  const [settings, setSettings] = useState<GameSettings>(() => ({
+    ...loadStored(SETTINGS_STORAGE_KEY, DEFAULT_SETTINGS),
+    // Manual player switching enforced as default behavior
+    switchMode: 'manual_only',
+    autoPlayerControl: false,
+  }));
+  const [selection, setSelection] = useState<MatchSelection>(() => {
+    const loaded = loadStored(SELECTION_STORAGE_KEY, DEFAULT_SELECTION);
+    if (!CLUBS[loaded.userClub]) loaded.userClub = 'real_madrid';
+    if (!loaded.opponentClub || !CLUBS[loaded.opponentClub] || loaded.opponentClub === loaded.userClub) {
+      loaded.opponentClub = loaded.userClub === 'real_madrid' ? 'fc_barcelona' : 'real_madrid';
+    }
+    return loaded;
+  });
   const [career, setCareer] = useState<CareerSeasonState | null>(() => {
     try {
       const raw = localStorage.getItem(CAREER_STORAGE_KEY);
@@ -85,15 +101,42 @@ export default function App() {
     }
   });
 
+  // Unlock background music safely on first user gesture
+  useEffect(() => {
+    const unlock = () => musicEngine.unlockFromGesture();
+    window.addEventListener('pointerdown', unlock, { once: true, passive: true });
+    window.addEventListener('keydown', unlock, { once: true, passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, []);
+
+  // Sync audio & music engine volumes + settings persistence
   useEffect(() => {
     soundFx.setEnabled(settings.soundEnabled);
     soundFx.setVolume(settings.masterVolume ?? 0.85);
+    soundFx.setReplayAnnouncerEnabled(settings.replayAnnouncerEnabled ?? true);
+    musicEngine.setEnabled(settings.soundEnabled);
+    musicEngine.setVolume(settings.musicVolume ?? 0.55);
     try {
       localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
     } catch {
       // Ignore storage quota issues
     }
   }, [settings]);
+
+  // Distinct energetic tournament tracks per menu screen
+  useEffect(() => {
+    if (screen === 'MATCH') {
+      return;
+    }
+    if (screen === 'TEAM_SELECTION' || screen === 'PLAYER_SELECTION' || screen === 'STADIUM_SELECTION') {
+      musicEngine.playTrack('team_select');
+    } else {
+      musicEngine.playTrack('menu');
+    }
+  }, [screen]);
 
   useEffect(() => {
     try {
@@ -120,17 +163,30 @@ export default function App() {
   };
 
   const handleUpdateSelection = (patch: Partial<MatchSelection>) => {
-    setSelection((prev) => ({ ...prev, ...patch }));
+    setSelection((prev) => {
+      const next = { ...prev, ...patch };
+      if (!next.opponentClub || next.opponentClub === next.userClub) {
+        next.opponentClub = next.userClub === 'real_madrid' ? 'fc_barcelona' : 'real_madrid';
+      }
+      return next;
+    });
   };
 
   const handleSelectClub = (clubId: ClubId) => {
-    const clubDefaultFormation = CLUBS[clubId].defaultFormation;
-    const star = clubId === 'real_madrid' ? 'ronaldo' : 'messi';
+    const clubCfg = CLUBS[clubId] ?? CLUBS.real_madrid;
+    const star: SuperstarId = clubId === 'fc_barcelona' ? 'messi' : 'ronaldo';
+    const nextOpp: ClubId =
+      selection.opponentClub && selection.opponentClub !== clubId
+        ? selection.opponentClub
+        : clubId === 'real_madrid'
+        ? 'fc_barcelona'
+        : 'real_madrid';
     handleUpdateSelection({
       userClub: clubId,
+      opponentClub: nextOpp,
       featuredSuperstar: star,
-      captainId: star,
-      formation: clubDefaultFormation,
+      captainId: clubId === 'real_madrid' ? 'ronaldo' : clubId === 'fc_barcelona' ? 'messi' : clubCfg.captainId,
+      formation: clubCfg.defaultFormation,
       userLineupIds: undefined,
     });
   };
@@ -140,6 +196,7 @@ export default function App() {
       handleUpdateSelection({
         featuredSuperstar: 'ronaldo',
         userClub: 'real_madrid',
+        opponentClub: 'fc_barcelona',
         captainId: 'ronaldo',
         formation: '4-2-3-1',
         userLineupIds: undefined,
@@ -148,6 +205,7 @@ export default function App() {
       handleUpdateSelection({
         featuredSuperstar: 'messi',
         userClub: 'fc_barcelona',
+        opponentClub: 'real_madrid',
         captainId: 'messi',
         formation: '4-3-3',
         userLineupIds: undefined,
@@ -158,6 +216,7 @@ export default function App() {
   const handleToggleSound = () => {
     const next = !settings.soundEnabled;
     soundFx.setEnabled(next);
+    musicEngine.setEnabled(next);
     handleUpdateSettings({ soundEnabled: next });
     if (next) {
       soundFx.playClick();
@@ -194,11 +253,13 @@ export default function App() {
     const isUserHome = fixture.homeClubKey === userClub;
     const oppName = isUserHome ? fixture.awayName : fixture.homeName;
     const oppShort = isUserHome ? fixture.awayShortCode : fixture.homeShortCode;
-    const star: SuperstarId = userClub === 'real_madrid' ? 'ronaldo' : 'messi';
+    const oppClubKey = (isUserHome ? fixture.awayClubKey : fixture.homeClubKey) as ClubId;
+    const star: SuperstarId = userClub === 'fc_barcelona' ? 'messi' : 'ronaldo';
     handleUpdateSelection({
       userClub,
+      opponentClub: CLUBS[oppClubKey] ? oppClubKey : userClub === 'real_madrid' ? 'fc_barcelona' : 'real_madrid',
       featuredSuperstar: star,
-      captainId: star,
+      captainId: userClub === 'real_madrid' ? 'ronaldo' : userClub === 'fc_barcelona' ? 'messi' : CLUBS[userClub].captainId,
       formation: CLUBS[userClub].defaultFormation,
       stadiumId: fixture.stadiumId,
       gameMode: 'classic_match',
@@ -268,10 +329,17 @@ export default function App() {
       <TopBroadcastHeader
         currentScreen={screen}
         userClub={selection.userClub}
+        opponentClub={selection.opponentClub}
         settings={settings}
         isOnline={isOnline}
         offlineState={offlineState}
         isInstalled={isInstalled}
+        updateState={updateState}
+        updateProgress={updateProgress}
+        updateMessage={updateMessage}
+        onCheckUpdates={checkForUpdates}
+        onApplyUpdate={applyUpdate}
+        onDismissUpdate={dismissUpdateNotice}
         onNavigate={setScreen}
         onToggleSound={handleToggleSound}
       />
@@ -336,6 +404,11 @@ export default function App() {
       {screen === 'SETTINGS' && (
         <SettingsScreen
           settings={settings}
+          isInstalled={isInstalled}
+          updateState={updateState}
+          updateMessage={updateMessage}
+          onCheckUpdates={checkForUpdates}
+          onApplyUpdate={applyUpdate}
           onUpdateSettings={handleUpdateSettings}
           onResetDefaults={() => setSettings(DEFAULT_SETTINGS)}
           onBack={() => setScreen('MAIN_MENU')}
