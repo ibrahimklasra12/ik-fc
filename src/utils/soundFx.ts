@@ -498,9 +498,9 @@ class SoundEffects {
   playReplayAnnouncer(customLine?: string): string {
     const lines = [
       'What a beautiful goal!',
+      'Absolutely incredible!',
       'Unstoppable finish! Pure brilliance!',
       'What a strike into the net!',
-      'Absolute magic! Incredible goal!',
       'Top class finish! The stadium erupts!',
     ];
     const line = customLine || lines[Math.floor(Math.random() * lines.length)];

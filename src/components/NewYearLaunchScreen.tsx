@@ -1,20 +1,24 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
-import { Eye, EyeOff, Lock, Volume2, VolumeX, X } from 'lucide-react';
+import { Eye, EyeOff, Lock, User, Volume2, VolumeX, X } from 'lucide-react';
 import stadiumLaunchImg from '../assets/images/new_year_stadium_launch_1798557334654.jpg';
 import {
   CountdownParts,
   getCountdownParts,
-  verifyAdminCode,
+  setupAdminCodeOnServer,
+  verifyAdminCodeOnServer,
 } from '../utils/launchGate';
 import { musicEngine } from '../utils/musicEngine';
 import { soundFx } from '../utils/soundFx';
+import { AboutCreatorModal } from './AboutCreator';
 import { LaunchBallCanvas } from './LaunchBallCanvas';
 
 interface NewYearLaunchScreenProps {
   nowUtcMs: number;
   celebrating: boolean;
+  needsAdminSetup: boolean;
   onAdminUnlock: () => void;
   onEnterGame: () => void;
+  onRefreshStatus: () => void;
 }
 
 interface EmberParticle {
@@ -82,15 +86,21 @@ function padTwo(n: number): string {
 export function NewYearLaunchScreen({
   nowUtcMs,
   celebrating,
+  needsAdminSetup,
   onAdminUnlock,
   onEnterGame,
+  onRefreshStatus,
 }: NewYearLaunchScreenProps) {
   const [imgFailed, setImgFailed] = useState(false);
   const [audioOn, setAudioOn] = useState(true);
   const [audioStarted, setAudioStarted] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
+  const [creatorOpen, setCreatorOpen] = useState(false);
+  const [setupMode, setSetupMode] = useState(needsAdminSetup);
   const [codeInput, setCodeInput] = useState('');
+  const [confirmInput, setConfirmInput] = useState('');
   const [codeError, setCodeError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
   const [showCode, setShowCode] = useState(false);
   const [celebrationPlayed, setCelebrationPlayed] = useState(false);
 
@@ -101,6 +111,10 @@ export function NewYearLaunchScreen({
   useEffect(() => {
     celebratingRef.current = celebrating;
   }, [celebrating]);
+
+  useEffect(() => {
+    setSetupMode(needsAdminSetup);
+  }, [needsAdminSetup]);
 
   const countdown: CountdownParts = getCountdownParts(nowUtcMs);
 
@@ -235,7 +249,6 @@ export function NewYearLaunchScreen({
 
       ctx.clearRect(0, 0, width, height);
 
-      // Drifting golden & white stadium sparkles
       for (const p of embers) {
         p.x += p.vx * dt;
         p.y += p.vy * dt;
@@ -255,7 +268,6 @@ export function NewYearLaunchScreen({
         ctx.fill();
       }
 
-      // Subtle ambient sky bursts; massive waves during unlock celebration
       burstCooldown -= dt;
       if (celebratingRef.current && !celebWaveDone) {
         celebWaveDone = true;
@@ -333,16 +345,51 @@ export function NewYearLaunchScreen({
     }
   };
 
-  const handleAdminSubmit = (e: FormEvent) => {
+  const handleAdminSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (verifyAdminCode(codeInput)) {
+    if (submitting) return;
+    setCodeError('');
+
+    if (setupMode) {
+      if (codeInput.length < 4) {
+        setCodeError('Choose a code with at least 4 characters.');
+        return;
+      }
+      if (codeInput !== confirmInput) {
+        setCodeError('Codes do not match.');
+        return;
+      }
+      setSubmitting(true);
+      const res = await setupAdminCodeOnServer(codeInput);
+      setSubmitting(false);
+      if (res.ok) {
+        soundFx.playConfirm();
+        setAdminOpen(false);
+        setCodeInput('');
+        setConfirmInput('');
+        onAdminUnlock();
+      } else {
+        setCodeError(res.error || 'Setup failed.');
+        onRefreshStatus();
+      }
+      return;
+    }
+
+    setSubmitting(true);
+    const res = await verifyAdminCodeOnServer(codeInput);
+    setSubmitting(false);
+
+    if (res.ok) {
       soundFx.playConfirm();
       setCodeError('');
       setAdminOpen(false);
       setCodeInput('');
       onAdminUnlock();
+    } else if (res.needsSetup) {
+      setSetupMode(true);
+      setCodeError('First-time setup required. Set your private administrator code below.');
     } else {
-      setCodeError('Invalid administrator code.');
+      setCodeError(res.error || 'Invalid administrator code.');
       setCodeInput('');
       inputRef.current?.focus();
     }
@@ -405,13 +452,22 @@ export function NewYearLaunchScreen({
       />
 
       {/* Top Controls Bar */}
-      <header className="relative z-20 w-full flex items-center justify-between px-4 sm:px-8 pt-4 sm:pt-5">
+      <header className="relative z-20 w-full flex flex-wrap items-center justify-between gap-2 px-4 sm:px-8 pt-4 sm:pt-5">
         <div className="flex items-center gap-2.5 text-[11px] sm:text-xs font-semibold tracking-[0.26em] text-amber-200/90 uppercase select-none">
           <span className="h-[1px] w-6 bg-amber-300/70" aria-hidden="true" />
-          <span>New Year Edition</span>
+          <span>Version 1.0</span>
         </div>
 
-        <div className="flex items-center gap-2.5 sm:gap-3">
+        <div className="flex items-center gap-2 sm:gap-2.5">
+          <button
+            type="button"
+            onClick={() => setCreatorOpen(true)}
+            className="flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold tracking-[0.14em] uppercase text-white/90 hover:text-amber-200 border border-white/20 hover:border-amber-300/60 bg-black/35 hover:bg-black/55 rounded transition-colors cursor-pointer"
+          >
+            <User className="w-3.5 h-3.5 text-amber-300" />
+            <span className="hidden sm:inline">ABOUT THE CREATOR</span>
+          </button>
+
           <button
             type="button"
             onClick={handleToggleAudio}
@@ -433,6 +489,7 @@ export function NewYearLaunchScreen({
               type="button"
               onClick={() => {
                 setCodeError('');
+                onRefreshStatus();
                 setAdminOpen(true);
               }}
               className="flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold tracking-[0.16em] uppercase text-amber-200/85 hover:text-white border border-amber-300/35 hover:border-amber-300/80 bg-black/40 hover:bg-amber-500/20 rounded transition-colors cursor-pointer"
@@ -494,8 +551,8 @@ export function NewYearLaunchScreen({
               COMING SOON
             </p>
 
-            <p className="mt-2 sm:mt-2.5 text-[15px] sm:text-lg font-medium text-white/95 max-w-xl tracking-[0.02em] drop-shadow-[0_2px_10px_rgba(0,0,0,0.9)]">
-              &ldquo;This Game Will Launch on New Year 2027!&rdquo;
+            <p className="mt-2 sm:mt-2.5 text-[14px] sm:text-lg font-semibold uppercase tracking-[0.06em] text-white/95 max-w-2xl drop-shadow-[0_2px_10px_rgba(0,0,0,0.9)]">
+              &ldquo;THIS GAME WILL LAUNCH ON NEW YEAR 2027!&rdquo;
             </p>
 
             {/* Countdown Header + Tabular Time Units */}
@@ -540,7 +597,10 @@ export function NewYearLaunchScreen({
         </p>
       </footer>
 
-      {/* Admin Access Code Modal */}
+      {/* Official Owner Profile Modal */}
+      <AboutCreatorModal open={creatorOpen} onClose={() => setCreatorOpen(false)} />
+
+      {/* Server-Verified Admin Access Code Modal */}
       {adminOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm"
@@ -562,7 +622,7 @@ export function NewYearLaunchScreen({
                   id="admin-modal-title"
                   className="font-display text-sm font-bold tracking-[0.2em] uppercase text-white"
                 >
-                  ADMIN ACCESS
+                  {setupMode ? 'ADMIN SETUP' : 'ADMIN ACCESS'}
                 </h2>
               </div>
               <button
@@ -580,7 +640,9 @@ export function NewYearLaunchScreen({
 
             <form onSubmit={handleAdminSubmit} className="p-5 flex flex-col gap-4">
               <p className="text-xs leading-relaxed text-slate-300">
-                Enter the administrator code to unlock IKFC 2027 before the official New Year launch.
+                {setupMode
+                  ? 'Set your private administrator code once on the server. It is hashed securely and never stored in browser files.'
+                  : 'Enter the administrator code to unlock IKFC 2027 securely before the official New Year launch.'}
               </p>
 
               <div className="flex flex-col gap-1.5">
@@ -588,7 +650,7 @@ export function NewYearLaunchScreen({
                   htmlFor="ikfc-admin-code"
                   className="text-[11px] font-semibold tracking-[0.18em] uppercase text-amber-200/90"
                 >
-                  Access Code
+                  {setupMode ? 'New Administrator Code' : 'Access Code'}
                 </label>
                 <div className="relative">
                   <input
@@ -601,7 +663,7 @@ export function NewYearLaunchScreen({
                       setCodeInput(e.target.value);
                       if (codeError) setCodeError('');
                     }}
-                    placeholder="Enter access code"
+                    placeholder={setupMode ? 'Create admin code' : 'Enter access code'}
                     className="w-full px-3.5 py-2.5 pr-10 text-sm bg-[#060913] text-white placeholder:text-slate-500 border border-white/20 focus:border-amber-300 rounded-lg outline-none transition-colors"
                   />
                   <button
@@ -613,12 +675,36 @@ export function NewYearLaunchScreen({
                     {showCode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
                 </div>
-                {codeError && (
-                  <p className="text-xs text-red-400 font-medium" role="alert">
-                    {codeError}
-                  </p>
-                )}
               </div>
+
+              {setupMode && (
+                <div className="flex flex-col gap-1.5">
+                  <label
+                    htmlFor="ikfc-admin-code-confirm"
+                    className="text-[11px] font-semibold tracking-[0.18em] uppercase text-amber-200/90"
+                  >
+                    Confirm Code
+                  </label>
+                  <input
+                    id="ikfc-admin-code-confirm"
+                    type={showCode ? 'text' : 'password'}
+                    autoComplete="off"
+                    value={confirmInput}
+                    onChange={(e) => {
+                      setConfirmInput(e.target.value);
+                      if (codeError) setCodeError('');
+                    }}
+                    placeholder="Re-enter admin code"
+                    className="w-full px-3.5 py-2.5 text-sm bg-[#060913] text-white placeholder:text-slate-500 border border-white/20 focus:border-amber-300 rounded-lg outline-none transition-colors"
+                  />
+                </div>
+              )}
+
+              {codeError && (
+                <p className="text-xs text-red-400 font-medium" role="alert">
+                  {codeError}
+                </p>
+              )}
 
               <div className="flex items-center justify-end gap-2.5 pt-1">
                 <button
@@ -633,9 +719,10 @@ export function NewYearLaunchScreen({
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 text-xs font-bold tracking-[0.16em] uppercase text-[#090d16] bg-gradient-to-r from-amber-300 to-yellow-400 hover:from-white hover:to-amber-200 rounded-lg transition-colors cursor-pointer"
+                  disabled={submitting}
+                  className="px-5 py-2 text-xs font-bold tracking-[0.16em] uppercase text-[#090d16] bg-gradient-to-r from-amber-300 to-yellow-400 hover:from-white hover:to-amber-200 disabled:opacity-60 rounded-lg transition-colors cursor-pointer"
                 >
-                  Unlock
+                  {submitting ? 'Checking...' : setupMode ? 'Save & Unlock' : 'Unlock'}
                 </button>
               </div>
             </form>

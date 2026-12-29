@@ -1,11 +1,10 @@
 import { ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import {
+  getAdminToken,
   getCountdownParts,
-  hasAdminSession,
   isVerifiedPubliclyLaunched,
   LAUNCH_TARGET_UTC_MS,
   persistVerifiedPublicLaunch,
-  saveAdminSession,
   syncTrustedUtcTime,
 } from '../utils/launchGate';
 import { NewYearLaunchScreen } from './NewYearLaunchScreen';
@@ -21,13 +20,14 @@ const EXIT_FADE_MS = 650;
 
 export function LaunchGate({ children }: LaunchGateProps) {
   const [phase, setPhase] = useState<GatePhase>(() => {
-    if (isVerifiedPubliclyLaunched() || hasAdminSession()) {
+    if (isVerifiedPubliclyLaunched() || getAdminToken()) {
       return 'unlocked';
     }
     return 'countdown';
   });
 
   const [nowUtcMs, setNowUtcMs] = useState<number>(() => Date.now());
+  const [needsAdminSetup, setNeedsAdminSetup] = useState<boolean>(false);
 
   // Monotonic anchor to prevent device clock tampering after server sync
   const anchorUtcRef = useRef<number>(Date.now());
@@ -78,10 +78,16 @@ export function LaunchGate({ children }: LaunchGateProps) {
     anchorUtcRef.current = res.utcMs;
     anchorPerfRef.current = performance.now();
     serverVerifiedRef.current = res.verifiedByServer;
+    setNeedsAdminSetup(res.needsAdminSetup);
     setNowUtcMs(res.utcMs);
 
+    if (res.adminAuthenticated) {
+      setPhase('unlocked');
+      return;
+    }
+
     if (res.utcMs >= LAUNCH_TARGET_UTC_MS) {
-      if (alreadyVerifiedRef.current || hasAdminSession()) {
+      if (alreadyVerifiedRef.current) {
         setPhase('unlocked');
       } else {
         alreadyVerifiedRef.current = res.verifiedByServer;
@@ -90,10 +96,8 @@ export function LaunchGate({ children }: LaunchGateProps) {
     }
   }, [triggerLaunchCelebration]);
 
-  // Sync trusted UTC time on mount, focus, and network reconnect
   useEffect(() => {
     if (phase === 'unlocked') {
-      // Quietly verify & latch permanent launch state if New Year 2027 has arrived during admin session
       if (!isVerifiedPubliclyLaunched()) {
         void syncTrustedUtcTime();
       }
@@ -131,7 +135,6 @@ export function LaunchGate({ children }: LaunchGateProps) {
         if (serverVerifiedRef.current) {
           triggerLaunchCelebration(current);
         } else {
-          // Verify once with server if reachable before unlocking
           void performTimeSync().then(() => {
             const refreshed = anchorUtcRef.current + (performance.now() - anchorPerfRef.current);
             if (refreshed >= LAUNCH_TARGET_UTC_MS && !unlockingRef.current) {
@@ -153,7 +156,7 @@ export function LaunchGate({ children }: LaunchGateProps) {
 
   const handleAdminUnlock = useCallback(() => {
     clearTransitionTimers();
-    saveAdminSession();
+    setNeedsAdminSetup(false);
     setPhase('unlocked');
   }, [clearTransitionTimers]);
 
@@ -170,8 +173,12 @@ export function LaunchGate({ children }: LaunchGateProps) {
       <NewYearLaunchScreen
         nowUtcMs={nowUtcMs}
         celebrating={phase === 'celebrating' || phase === 'exiting'}
+        needsAdminSetup={needsAdminSetup}
         onAdminUnlock={handleAdminUnlock}
         onEnterGame={enterGameSmoothly}
+        onRefreshStatus={() => {
+          void performTimeSync();
+        }}
       />
     </div>
   );

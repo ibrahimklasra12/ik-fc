@@ -3,6 +3,7 @@ import { CLUB_ORDER, CLUBS, GAME_MODES, PLAYERS, STADIUMS, STITCH_IMAGES } from 
 import { OfflinePackState } from '../hooks/usePWAInstall';
 import { CareerSeasonState, ClubId, GameSettings, MatchSelection, ScreenId, SuperstarId } from '../types/game';
 import { soundFx } from '../utils/soundFx';
+import { AboutCreatorSection } from './AboutCreator';
 
 interface MainMenuProps {
   selection: MatchSelection;
@@ -64,7 +65,10 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   const handleInstallClick = async () => {
     soundFx.playConfirm();
     if (canPromptInstall) {
-      await onPromptInstall();
+      const outcome = await onPromptInstall();
+      if (outcome === 'accepted') {
+        void onDownloadOfflineGame();
+      }
     } else {
       setInstallHelpOpen((prev) => !prev);
     }
@@ -213,11 +217,14 @@ export const MainMenu: React.FC<MainMenuProps> = ({
           {/* ONE-BUTTON INSTALL APP / DOWNLOAD OFFLINE / CREDITS */}
           {isInstalled ? (
             <div className="flex flex-col gap-2">
-              <div className="rounded bg-pitch-green/12 border border-pitch-green/60 px-3 py-2.5 text-xs font-body text-pitch-green flex items-center gap-2">
-                <span className="material-symbols-outlined text-base shrink-0" aria-hidden="true">offline_pin</span>
-                <span className="font-semibold">
-                  OFFLINE – You can play because the game is downloaded.
-                </span>
+              <div className="rounded bg-pitch-green/12 border border-pitch-green/60 px-3 py-2.5 text-xs font-body text-pitch-green flex flex-col gap-1">
+                <div className="flex items-center gap-2 font-display font-bold tracking-wider uppercase text-sm">
+                  <span className="material-symbols-outlined text-base shrink-0" aria-hidden="true">offline_pin</span>
+                  <span>OFFLINE – YOU CAN PLAY!</span>
+                </div>
+                <p className="text-[11px] text-emerald-100/90 leading-snug">
+                  You have successfully downloaded IKFC 2027. You can now play offline.
+                </p>
               </div>
               <div className="grid grid-cols-2 gap-gutter-sm">
                 <button
@@ -248,7 +255,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                   className="px-3 py-2 rounded border bg-dark-surface-container-low border-dark-outline-variant text-metallic-silver hover:border-electric-blue hover:text-white flex items-center justify-center gap-1.5 font-label text-[11px] uppercase cursor-pointer"
                 >
                   <span className="material-symbols-outlined text-base" aria-hidden="true">info</span>
-                  <span>Credits</span>
+                  <span>About</span>
                 </button>
               </div>
             </div>
@@ -266,7 +273,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                   <span>
                     {offlineState === 'downloading'
                       ? `Downloading ${downloadProgress}%`
-                      : 'Install App'}
+                      : 'INSTALL APP'}
                   </span>
                 </button>
 
@@ -281,7 +288,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                   <span className="material-symbols-outlined text-title-md" aria-hidden="true">
                     info
                   </span>
-                  <span>Credits</span>
+                  <span>About</span>
                 </button>
               </div>
 
@@ -295,9 +302,14 @@ export const MainMenu: React.FC<MainMenuProps> = ({
               )}
 
               {offlineState === 'ready' && (
-                <div className="rounded bg-pitch-green/10 border border-pitch-green/50 px-3 py-2 text-xs font-body text-pitch-green flex items-center gap-2">
-                  <span className="material-symbols-outlined text-base" aria-hidden="true">check_circle</span>
-                  <span>OFFLINE – You can play because the game is downloaded.</span>
+                <div className="rounded bg-pitch-green/10 border border-pitch-green/50 px-3 py-2 text-xs font-body text-pitch-green flex flex-col gap-0.5">
+                  <div className="flex items-center gap-2 font-bold uppercase">
+                    <span className="material-symbols-outlined text-base" aria-hidden="true">check_circle</span>
+                    <span>OFFLINE – YOU CAN PLAY!</span>
+                  </div>
+                  <span className="text-[11px] text-emerald-100/90">
+                    You have successfully downloaded IKFC 2027. You can now play offline.
+                  </span>
                 </div>
               )}
 
@@ -638,39 +650,24 @@ export const MainMenu: React.FC<MainMenuProps> = ({
         </article>
       </section>
 
-      {/* CREDITS MODAL */}
+      {/* OFFICIAL OWNER PROFILE SECTION (Cols 1-12) */}
+      <div className="col-span-12">
+        <AboutCreatorSection />
+      </div>
+
+      {/* ABOUT / OWNER CREDITS MODAL */}
       {creditsOpen && (
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Game Credits"
+          aria-label="About the Creator"
           onClick={(e) => {
             if (e.target === e.currentTarget) setCreditsOpen(false);
           }}
-          className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
         >
-          <div className="w-full max-w-md rounded-xl bg-dark-surface-container border border-electric-blue/60 p-6 flex flex-col gap-4 shadow-2xl text-center">
-            <div className="flex flex-col gap-1">
-              <span className="font-label text-xs text-electric-blue uppercase tracking-widest">
-                IKFC 2027 · Official Edition
-              </span>
-              <h3 className="font-display text-2xl italic uppercase text-white">
-                IBRAHIM KLASRA FOOTBALL CLUB
-              </h3>
-              <p className="font-label text-xs text-metallic-silver uppercase tracking-wider">
-                MADE BY IBRAHIM KLASRA
-              </p>
-            </div>
-
-            <div className="rounded-lg bg-dark-surface-container-low border border-dark-outline-variant p-4 text-xs font-body text-dark-on-surface-variant flex flex-col gap-2">
-              <p>
-                Created &amp; directed by <strong className="text-white">Ibrahim Klasra</strong>.
-              </p>
-              <p>
-                Featuring 8 authentic clubs &amp; unique kits, sculpted 3D superstars, energetic tournament music, manual player switching, intelligent teammate AI, multi-angle goal replays with announcer reactions, and full offline PWA installation with update checks.
-              </p>
-            </div>
-
+          <div className="w-full max-w-2xl rounded-xl bg-dark-surface-container border border-amber-300/45 p-5 flex flex-col gap-4 shadow-2xl">
+            <AboutCreatorSection compact />
             <button
               type="button"
               onClick={() => {
@@ -679,7 +676,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
               }}
               className="w-full py-2.5 rounded-lg bg-electric-blue text-dark-on-primary-container font-headline text-sm uppercase hover:brightness-110 cursor-pointer"
             >
-              Close Credits
+              Close
             </button>
           </div>
         </div>

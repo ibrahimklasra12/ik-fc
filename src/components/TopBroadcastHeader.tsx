@@ -83,7 +83,7 @@ export const TopBroadcastHeader: React.FC<TopBroadcastHeaderProps> = ({
               </span>
             </div>
             <p className="font-label text-label-sm text-dark-on-surface-variant uppercase tracking-widest">
-              IBRAHIM KLASRA FOOTBALL CLUB • MADE BY IBRAHIM KLASRA
+              OWNER: IBRAHIM KLASRA • VERSION 1.0 • LAUNCH: 1 JAN 2027
             </p>
           </div>
         </div>

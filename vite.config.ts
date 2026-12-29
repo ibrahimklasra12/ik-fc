@@ -20,6 +20,7 @@ export default defineConfig(() => {
           'pwa-512x512.png',
           'pwa-maskable-512x512.png',
           'images/*.jpg',
+          'assets/aistudio/*',
           'models/*.glb',
           'models/*.png',
           'draco/*',
@@ -29,7 +30,7 @@ export default defineConfig(() => {
           name: 'IKFC 2027',
           short_name: 'IKFC 2027',
           description:
-            'IKFC 2027 — Made by Ibrahim Klasra. Premium 3D broadcast football with 8 authentic clubs, real kits, manual switching, smart teammate AI, cinematic replays, and full offline play.',
+            'IKFC 2027 (Version 1.0) — Created & Owned by Ibrahim Klasra. Official Launch: 1 January 2027. Premium 3D football with authentic kits, manual switching, smart AI, multi-angle replays, and offline play.',
           theme_color: '#080E1D',
           background_color: '#080E1D',
           display: 'standalone',
@@ -60,7 +61,8 @@ export default defineConfig(() => {
         },
         workbox: {
           cleanupOutdatedCaches: true,
-          globPatterns: ['**/*.{js,css,html,ico,png,jpg,svg,webp,woff,woff2,glb,wasm}'],
+          globPatterns: ['**/*.{js,css,html,ico,png,jpg,JPG,jpeg,JPEG,svg,webp,woff,woff2,glb,wasm}'],
+          navigateFallbackDenylist: [/^\/api\//, /^\/ik-fc\/api\//],
           maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
           runtimeCaching: [
             {

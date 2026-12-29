@@ -1741,7 +1741,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
         cachedAssets = assets;
         for (const p of simRef.current.players) {
           const clubId = p.team === 'user' ? selection.userClub : aiClubId;
-          const kitVariant = p.team === 'user' ? selection.homeKit : 'home';
+          const kitVariant = p.team === 'user' ? selection.homeKit : selection.awayKit ?? 'home';
           const rig = createFootballerRig(
             {
               playerId: p.profileId,
@@ -4340,6 +4340,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
     resetPositions,
     selection.captainId,
     selection.homeKit,
+    selection.awayKit,
     selection.userClub,
     settings.difficulty,
     settings.graphicsQuality,

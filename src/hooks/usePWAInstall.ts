@@ -185,6 +185,7 @@ export function usePWAInstall() {
       `${base}images/ronaldo-hero.jpg`,
       `${base}images/messi-hero.jpg`,
       `${base}images/stadium-bg.jpg`,
+      `${base}assets/aistudio/IMG_E5344_fbdc751b.JPG`,
       `${base}pwa-192x192.png`,
       `${base}pwa-512x512.png`,
       `${base}pwa-maskable-512x512.png`,
@@ -235,7 +236,7 @@ export function usePWAInstall() {
     if (!('serviceWorker' in navigator)) {
       setUpdateState('up_to_date');
       setUpdateProgress(100);
-      setUpdateMessage('Your game is up to date.');
+      setUpdateMessage('YOUR GAME IS UP TO DATE.');
       return;
     }
 
@@ -252,7 +253,7 @@ export function usePWAInstall() {
       if (!reg) {
         setUpdateState('up_to_date');
         setUpdateProgress(100);
-        setUpdateMessage('Your game is up to date.');
+        setUpdateMessage('YOUR GAME IS UP TO DATE.');
         return;
       }
 
@@ -285,7 +286,7 @@ export function usePWAInstall() {
       } else {
         setUpdateState('up_to_date');
         setUpdateProgress(100);
-        setUpdateMessage('Your game is up to date.');
+        setUpdateMessage('YOUR GAME IS UP TO DATE.');
       }
     } catch {
       setUpdateState('error');
