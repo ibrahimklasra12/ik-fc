@@ -1,4 +1,4 @@
-import { createContext, ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   getCountdownParts,
   getEffectiveNowUtcMs,
@@ -149,9 +149,12 @@ export function LaunchGate({ children }: LaunchGateProps) {
   useEffect(() => {
     const interval = window.setInterval(() => {
       const current = anchorUtcRef.current + (performance.now() - anchorPerfRef.current);
-      setNowUtcMs(current);
+      if (phase === 'countdown') {
+        setNowUtcMs(current);
+      }
       const parts = getCountdownParts(current);
       if (parts.isLaunched) {
+        setNowUtcMs(current);
         if (isAdminLoggedIn) {
           logoutAdminSession();
           setIsAdminLoggedIn(false);
@@ -160,7 +163,7 @@ export function LaunchGate({ children }: LaunchGateProps) {
           showNewYearPopup(serverVerifiedRef.current ? current : null);
         }
       }
-    }, phase === 'countdown' ? 250 : 5000);
+    }, phase === 'countdown' ? 1000 : 15000);
 
     return () => window.clearInterval(interval);
   }, [isAdminLoggedIn, phase, showNewYearPopup]);
@@ -190,15 +193,17 @@ export function LaunchGate({ children }: LaunchGateProps) {
   }, []);
 
   const canUseAdmin = isAdminSystemAvailable(nowUtcMs) && !isVerifiedPubliclyLaunched();
+  const contextValue = useMemo<AdminSessionContextValue>(
+    () => ({
+      isAdminLoggedIn: canUseAdmin && isAdminLoggedIn,
+      canUseAdmin,
+      logoutAdmin: handleAdminLogout,
+    }),
+    [canUseAdmin, isAdminLoggedIn, handleAdminLogout]
+  );
 
   return (
-    <AdminSessionContext.Provider
-      value={{
-        isAdminLoggedIn: canUseAdmin && isAdminLoggedIn,
-        canUseAdmin,
-        logoutAdmin: handleAdminLogout,
-      }}
-    >
+    <AdminSessionContext.Provider value={contextValue}>
       {phase === 'unlocked' ? (
         children
       ) : phase === 'new_year_popup' || phase === 'exiting' ? (

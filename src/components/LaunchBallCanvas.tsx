@@ -38,7 +38,7 @@ export function LaunchBallCanvas({ celebrating = false, className = '' }: Launch
     const width = Math.max(container.clientWidth, 160);
     const height = Math.max(container.clientHeight, 160);
     renderer.setSize(width, height);
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.15;
@@ -51,7 +51,9 @@ export function LaunchBallCanvas({ celebrating = false, className = '' }: Launch
     const scene = new THREE.Scene();
 
     const pmrem = new THREE.PMREMGenerator(renderer);
-    const envTarget = pmrem.fromScene(new RoomEnvironment(), 0.04);
+    const roomEnv = new RoomEnvironment();
+    const envTarget = pmrem.fromScene(roomEnv, 0.04);
+    roomEnv.dispose();
     scene.environment = envTarget.texture;
     scene.environmentIntensity = 0.9;
     pmrem.dispose();
@@ -126,6 +128,11 @@ export function LaunchBallCanvas({ celebrating = false, className = '' }: Launch
 
     const renderTick = (now: number) => {
       if (disposed) return;
+      if (document.hidden) {
+        lastTime = now;
+        rafId = requestAnimationFrame(renderTick);
+        return;
+      }
       const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
       lastTime = now;
 

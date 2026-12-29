@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { CareerMode } from './components/CareerMode';
 import { LandscapeGuardOverlay } from './components/LandscapeGuardOverlay';
 import { LaunchGate, useAdminSession } from './components/LaunchGate';
@@ -180,11 +180,11 @@ function IKFCGameApp() {
     }
   }, [career]);
 
-  const handleUpdateSettings = (patch: Partial<GameSettings>) => {
+  const handleUpdateSettings = useCallback((patch: Partial<GameSettings>) => {
     setSettings((prev) => ({ ...prev, ...patch }));
-  };
+  }, []);
 
-  const handleUpdateSelection = (patch: Partial<MatchSelection>) => {
+  const handleUpdateSelection = useCallback((patch: Partial<MatchSelection>) => {
     setSelection((prev) => {
       const next = { ...prev, ...patch };
       if (!next.opponentClub || next.opponentClub === next.userClub) {
@@ -192,7 +192,7 @@ function IKFCGameApp() {
       }
       return next;
     });
-  };
+  }, []);
 
   const handleSelectClub = (clubId: ClubId) => {
     const clubCfg = CLUBS[clubId] ?? CLUBS.real_madrid;
@@ -235,15 +235,18 @@ function IKFCGameApp() {
     }
   };
 
-  const handleToggleSound = () => {
-    const next = !settings.soundEnabled;
+  const settingsSoundRef = useRef({ soundEnabled: settings.soundEnabled, musicEnabled: settings.musicEnabled ?? true });
+  settingsSoundRef.current = { soundEnabled: settings.soundEnabled, musicEnabled: settings.musicEnabled ?? true };
+
+  const handleToggleSound = useCallback(() => {
+    const next = !settingsSoundRef.current.soundEnabled;
     soundFx.setEnabled(next);
-    musicEngine.setEnabled(next && (settings.musicEnabled ?? true));
-    handleUpdateSettings({ soundEnabled: next });
+    musicEngine.setEnabled(next && settingsSoundRef.current.musicEnabled);
+    setSettings((prev) => ({ ...prev, soundEnabled: next }));
     if (next) {
       soundFx.playClick();
     }
-  };
+  }, []);
 
   const handleStartMatch = () => {
     handleUpdateSelection({
@@ -294,21 +297,24 @@ function IKFCGameApp() {
     setScreen('MATCH');
   };
 
-  const handleMatchComplete = (report: MatchCompleteReport) => {
-    const fixtureId = selection.activeCareerFixtureId;
+  const activeCareerFixtureIdRef = useRef(selection.activeCareerFixtureId);
+  activeCareerFixtureIdRef.current = selection.activeCareerFixtureId;
+
+  const handleMatchComplete = useCallback((report: MatchCompleteReport) => {
+    const fixtureId = activeCareerFixtureIdRef.current;
     if (!fixtureId) return;
     setCareer((prev) => (prev ? recordUserCareerMatch(prev, fixtureId, report) : prev));
-  };
+  }, []);
 
-  const handleExitFromMatch = () => {
-    const wasCareer = Boolean(selection.activeCareerFixtureId);
+  const handleExitFromMatch = useCallback(() => {
+    const wasCareer = Boolean(activeCareerFixtureIdRef.current);
     handleUpdateSelection({
       activeCareerFixtureId: undefined,
       activeCareerOpponentName: undefined,
       activeCareerOpponentShort: undefined,
     });
     setScreen(wasCareer ? 'CAREER' : 'MAIN_MENU');
-  };
+  }, [handleUpdateSelection]);
 
   if (screen === 'MATCH') {
     return (
@@ -339,7 +345,7 @@ function IKFCGameApp() {
             src={STITCH_IMAGES.stadiumNightBg}
             alt="International football stadium at night under floodlights"
             onError={() => setBgImgErr(true)}
-            className="w-full h-full object-cover object-center opacity-55 scale-[1.03] animate-[pulse_12s_ease-in-out_infinite]"
+            className="w-full h-full object-cover object-center opacity-55 scale-[1.03]"
           />
         ) : (
           <div className="w-full h-full bg-gradient-to-br from-dark-surface-container-lowest via-dark-surface to-dark-surface-container-high" />

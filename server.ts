@@ -306,8 +306,28 @@ async function startServer() {
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true, hmr: false },
+      server: { middlewareMode: true, hmr: false, ws: false },
       appType: 'spa',
+    });
+    // Vite 8 @vite/client still attempts a WebSocket connection even with hmr:false & ws:false.
+    // Intercept only the dev client script to disable transport.connect cleanly.
+    app.get([`${BASE_PATH}/@vite/client`, '/@vite/client'], async (_req, res, next) => {
+      try {
+        const result = await vite.transformRequest('/@vite/client');
+        if (!result?.code) {
+          next();
+          return;
+        }
+        const patched = result.code.replace(
+          /transport\.connect\(createHMRHandler\(handleMessage\)\);/g,
+          '/* WebSocket HMR disabled in middleware mode */'
+        );
+        res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store');
+        res.send(patched);
+      } catch {
+        next();
+      }
     });
     app.use(vite.middlewares);
   } else {

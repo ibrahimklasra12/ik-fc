@@ -1880,17 +1880,20 @@ function createTintedFabricTexture(
   const ctx = canvas.getContext('2d')!;
 
   if (baseImg) {
-    ctx.drawImage(baseImg, 0, 0, texSize, texSize);
-    const imgData = ctx.getImageData(0, 0, texSize, texSize);
+    // Hardware-accelerated tinting (avoids blocking the main thread with getImageData pixel loops)
     const c = new THREE.Color(tintHex);
-    const d = imgData.data;
-    const boost = kind === 'shoes' ? 1.4 : 1.2;
-    for (let i = 0; i < d.length; i += 4) {
-      d[i] = Math.min(255, d[i] * c.r * boost);
-      d[i + 1] = Math.min(255, d[i + 1] * c.g * boost);
-      d[i + 2] = Math.min(255, d[i + 2] * c.b * boost);
-    }
-    ctx.putImageData(imgData, 0, 0);
+    const boost = kind === 'shoes' ? 1.32 : 1.16;
+    const r = Math.min(255, Math.round(c.r * 255 * boost));
+    const g = Math.min(255, Math.round(c.g * 255 * boost));
+    const b = Math.min(255, Math.round(c.b * 255 * boost));
+    ctx.drawImage(baseImg, 0, 0, texSize, texSize);
+    ctx.save();
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.fillStyle = `rgb(${r},${g},${b})`;
+    ctx.fillRect(0, 0, texSize, texSize);
+    ctx.globalCompositeOperation = 'destination-in';
+    ctx.drawImage(baseImg, 0, 0, texSize, texSize);
+    ctx.restore();
   } else {
     ctx.fillStyle = tintHex;
     ctx.fillRect(0, 0, texSize, texSize);
@@ -2148,31 +2151,50 @@ export function createFootballerRig(
     isStar
   );
 
-  // AAA Physical PBR skin & woven jersey sheen across ALL players and referee (never plastic!)
-  const bodyMat = new THREE.MeshPhysicalMaterial({
-    map: bodyTex,
-    normalMap: skinNormalTex,
-    normalScale: new THREE.Vector2(app.playerId === 'messi' ? 0.52 : isStar ? 0.42 : 0.30, app.playerId === 'messi' ? 0.52 : isStar ? 0.42 : 0.30),
-    roughness: app.playerId === 'ronaldo' ? 0.42 : 0.48,
-    metalness: 0.02,
-    sheen: isStar ? 0.36 : 0.24,
-    sheenRoughness: 0.58,
-    sheenColor: new THREE.Color(app.playerId === 'messi' ? '#ffcdb8' : '#f5c09e'),
-    clearcoat: isStar ? 0.14 : 0.08,
-    clearcoatRoughness: 0.34,
-    envMapIntensity: 0.9,
-  });
-  const shirtMat = new THREE.MeshPhysicalMaterial({
-    map: shirtTex,
-    normalMap: fabricNormalTex,
-    normalScale: new THREE.Vector2(isStar ? 0.48 : 0.42, isStar ? 0.48 : 0.42),
-    roughness: 0.65,
-    metalness: 0.04,
-    sheen: 0.38,
-    sheenRoughness: 0.54,
-    sheenColor: new THREE.Color('#ffffff'),
-    envMapIntensity: 0.82,
-  });
+  // Keep full MeshPhysicalMaterial sheen & clearcoat on hero superstars (Ronaldo & Messi),
+  // and crisp PBR MeshStandardMaterial on teammates/referee to cut fragment shader cost in half.
+  const bodyMat = isStar
+    ? new THREE.MeshPhysicalMaterial({
+        map: bodyTex,
+        normalMap: skinNormalTex,
+        normalScale: new THREE.Vector2(app.playerId === 'messi' ? 0.52 : 0.42, app.playerId === 'messi' ? 0.52 : 0.42),
+        roughness: app.playerId === 'ronaldo' ? 0.42 : 0.48,
+        metalness: 0.02,
+        sheen: 0.36,
+        sheenRoughness: 0.58,
+        sheenColor: new THREE.Color(app.playerId === 'messi' ? '#ffcdb8' : '#f5c09e'),
+        clearcoat: 0.14,
+        clearcoatRoughness: 0.34,
+        envMapIntensity: 0.9,
+      })
+    : new THREE.MeshStandardMaterial({
+        map: bodyTex,
+        normalMap: skinNormalTex,
+        normalScale: new THREE.Vector2(0.30, 0.30),
+        roughness: 0.48,
+        metalness: 0.02,
+        envMapIntensity: 0.85,
+      });
+  const shirtMat = isStar
+    ? new THREE.MeshPhysicalMaterial({
+        map: shirtTex,
+        normalMap: fabricNormalTex,
+        normalScale: new THREE.Vector2(0.48, 0.48),
+        roughness: 0.65,
+        metalness: 0.04,
+        sheen: 0.38,
+        sheenRoughness: 0.54,
+        sheenColor: new THREE.Color('#ffffff'),
+        envMapIntensity: 0.82,
+      })
+    : new THREE.MeshStandardMaterial({
+        map: shirtTex,
+        normalMap: fabricNormalTex,
+        normalScale: new THREE.Vector2(0.38, 0.38),
+        roughness: 0.68,
+        metalness: 0.04,
+        envMapIntensity: 0.78,
+      });
   const shortsMat = new THREE.MeshStandardMaterial({
     map: shortsTex,
     normalMap: fabricNormalTex,
@@ -2187,13 +2209,19 @@ export function createFootballerRig(
     roughness: 0.76,
     metalness: 0.03,
   });
-  const shoesMat = new THREE.MeshPhysicalMaterial({
-    map: shoesTex,
-    roughness: 0.18,
-    metalness: 0.32,
-    clearcoat: 0.78,
-    clearcoatRoughness: 0.16,
-  });
+  const shoesMat = isStar
+    ? new THREE.MeshPhysicalMaterial({
+        map: shoesTex,
+        roughness: 0.18,
+        metalness: 0.32,
+        clearcoat: 0.78,
+        clearcoatRoughness: 0.16,
+      })
+    : new THREE.MeshStandardMaterial({
+        map: shoesTex,
+        roughness: 0.22,
+        metalness: 0.28,
+      });
 
   disposables.push(bodyTex, shirtTex, shortsTex, socksTex, shoesTex, bodyMat, shirtMat, shortsMat, socksMat, shoesMat);
 

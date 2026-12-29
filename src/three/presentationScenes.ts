@@ -344,18 +344,30 @@ export function createPresentationStages(
   scene: THREE.Scene,
   userClub: ClubConfig,
   aiClub: ClubConfig,
-  maxAnisotropy: number
+  maxAnisotropy: number,
+  includePreMatchDioramas = false
 ): PresentationStagesHandle {
   const disposables: { dispose: () => void }[] = [];
   const rigs: SidelineCharacterRig[] = [];
 
-  // =========================================================================
-  // SCENE 1: STADIUM EXTERIOR ARRIVAL BOULEVARD (Team Buses + Security + Walkers)
-  // =========================================================================
+  // Empty lightweight stubs when pre-match exterior/dressing dioramas are skipped
   const arrivalGroup = new THREE.Group();
   arrivalGroup.position.set(0, 0, ARRIVAL_ORIGIN_Z);
   arrivalGroup.visible = false;
-  scene.add(arrivalGroup);
+  const dressingGroup = new THREE.Group();
+  dressingGroup.position.set(0, 0, DRESSING_ORIGIN_Z);
+  dressingGroup.visible = false;
+
+  const stewardRigs: SidelineCharacterRig[] = [];
+  const arrivalWalkers: { rig: SidelineCharacterRig; team: 'home' | 'away'; idx: number }[] = [];
+  const seatedRigs: SidelineCharacterRig[] = [];
+  let homeBus: { group: THREE.Group; wheels: THREE.Mesh[] } | null = null;
+  let awayBus: { group: THREE.Group; wheels: THREE.Mesh[] } | null = null;
+  let drCaptain: SidelineCharacterRig | null = null;
+
+  if (includePreMatchDioramas) {
+    scene.add(arrivalGroup);
+    scene.add(dressingGroup);
 
   const roadGeo = new THREE.PlaneGeometry(70, 26);
   const roadMat = new THREE.MeshStandardMaterial({
@@ -449,15 +461,16 @@ export function createPresentationStages(
   arrivalGroup.add(arrHemi, arrKey, arrCanopyLight);
 
   // Two authentic club team buses
-  const homeBus = buildTeamCoachMesh(userClub, maxAnisotropy, disposables);
-  const awayBus = buildTeamCoachMesh(aiClub, maxAnisotropy, disposables);
-  homeBus.group.position.set(-14, 0, 1.2);
-  awayBus.group.position.set(20, 0, 6.2);
-  awayBus.group.rotation.y = Math.PI;
-  arrivalGroup.add(homeBus.group, awayBus.group);
+  const builtHomeBus = buildTeamCoachMesh(userClub, maxAnisotropy, disposables);
+  const builtAwayBus = buildTeamCoachMesh(aiClub, maxAnisotropy, disposables);
+  homeBus = builtHomeBus;
+  awayBus = builtAwayBus;
+  builtHomeBus.group.position.set(-14, 0, 1.2);
+  builtAwayBus.group.position.set(20, 0, 6.2);
+  builtAwayBus.group.rotation.y = Math.PI;
+  arrivalGroup.add(builtHomeBus.group, builtAwayBus.group);
 
   // 6 Realistic Security / Steward staff lining the arrival carpet
-  const stewardRigs: SidelineCharacterRig[] = [];
   const stewardSpots: [number, number, number][] = [
     [-3.6, -4.8, Math.PI * 0.4],
     [3.6, -4.8, -Math.PI * 0.4],
@@ -484,7 +497,6 @@ export function createPresentationStages(
   });
 
   // Walking players emerging from both team buses toward the stadium doors
-  const arrivalWalkers: { rig: SidelineCharacterRig; team: 'home' | 'away'; idx: number }[] = [];
   for (let i = 0; i < 4; i++) {
     const hRig = buildRealisticSidelineHuman({
       role: 'sub_bench',
@@ -520,10 +532,6 @@ export function createPresentationStages(
   // =========================================================================
   // SCENE 2: DRESSING ROOM INTERIOR (Lockers + Boots + Jerseys + Pep-Talk)
   // =========================================================================
-  const dressingGroup = new THREE.Group();
-  dressingGroup.position.set(0, 0, DRESSING_ORIGIN_Z);
-  dressingGroup.visible = false;
-  scene.add(dressingGroup);
 
   const drFloorGeo = new THREE.PlaneGeometry(14, 10);
   const drFloorMat = new THREE.MeshStandardMaterial({ color: 0x1f2633, roughness: 0.42, metalness: 0.12 });
@@ -630,7 +638,6 @@ export function createPresentationStages(
   dressingGroup.add(drHemi, drKey, drFill);
 
   // 6 Seated players preparing before kickoff in authentic club jerseys
-  const seatedRigs: SidelineCharacterRig[] = [];
   lockerXs.forEach((lx, i) => {
     const rig = buildRealisticSidelineHuman({
       role: 'sub_bench',
@@ -653,7 +660,7 @@ export function createPresentationStages(
   });
 
   // Standing Captain motivating the squad
-  const drCaptain = buildRealisticSidelineHuman({
+  const builtDrCaptain = buildRealisticSidelineHuman({
     role: 'sub_bench',
     seed: 1499,
     shirtPrimary: userClub.colors.homePrimary,
@@ -665,11 +672,13 @@ export function createPresentationStages(
     buildScale: 1.04,
     maxAnisotropy,
   });
-  drCaptain.root.position.set(0, 0, -2.5);
-  drCaptain.root.rotation.y = 0;
-  drCaptain.setExpression('roar');
-  dressingGroup.add(drCaptain.root);
-  rigs.push(drCaptain);
+  drCaptain = builtDrCaptain;
+  builtDrCaptain.root.position.set(0, 0, -2.5);
+  builtDrCaptain.root.rotation.y = 0;
+  builtDrCaptain.setExpression('roar');
+  dressingGroup.add(builtDrCaptain.root);
+  rigs.push(builtDrCaptain);
+  }
 
   // =========================================================================
   // SCENE 3: ANIMATED 3D TOSS COIN (Center Spot)
@@ -727,6 +736,7 @@ export function createPresentationStages(
   };
 
   const updateArrival = (stageElapsed: number, simTime: number) => {
+    if (!homeBus || !awayBus) return;
     // Smooth eased roll-in and brake deceleration for both team buses (0 -> 2.4s)
     const busT = Math.min(1, Math.max(0, stageElapsed / 2.4));
     const ease = 1 - Math.pow(1 - busT, 3);
@@ -767,6 +777,7 @@ export function createPresentationStages(
   };
 
   const updateDressingRoom = (_stageElapsed: number, simTime: number) => {
+    if (!drCaptain) return;
     seatedRigs.forEach((rig, i) => {
       const t = simTime * 1.8 + i * 1.1;
       rig.torso.rotation.x = 0.08 + Math.sin(t) * 0.04;

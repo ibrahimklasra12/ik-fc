@@ -526,6 +526,20 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
   useEffect(() => {
     autoPlayerControlRef.current = isAutoPlayerControl;
   }, [isAutoPlayerControl]);
+  const onMatchCompleteRef = useRef(onMatchComplete);
+  onMatchCompleteRef.current = onMatchComplete;
+  const matchSettingsRef = useRef({
+    halfDurationSeconds: settings.halfDurationSeconds,
+    difficulty: settings.difficulty,
+    varEnabled: settings.varEnabled,
+    slowMoReplayEnabled: settings.slowMoReplayEnabled,
+  });
+  matchSettingsRef.current = {
+    halfDurationSeconds: settings.halfDurationSeconds,
+    difficulty: settings.difficulty,
+    varEnabled: settings.varEnabled,
+    slowMoReplayEnabled: settings.slowMoReplayEnabled,
+  };
 
   const userClub = CLUBS[selection.userClub] ?? CLUBS.real_madrid;
   const fallbackOpponent =
@@ -2016,12 +2030,12 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
         sim.players[0];
 
       const minute = clamp(
-        Math.round((sim.elapsedHalfSec / settings.halfDurationSeconds) * 45) + (sim.half === 2 ? 45 : 0),
+        Math.round((sim.elapsedHalfSec / matchSettingsRef.current.halfDurationSeconds) * 45) + (sim.half === 2 ? 45 : 0),
         1,
         90
       );
 
-      const shouldCheckVar = settings.varEnabled && Math.random() < 0.22;
+      const shouldCheckVar = matchSettingsRef.current.varEnabled && Math.random() < 0.22;
       if (shouldCheckVar) {
         sim.stats.varChecks += 1;
         sim.phase = 'VAR_REVIEW';
@@ -2373,7 +2387,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
             const scorer =
               sim.players.find((p) => p.id === sim.ball.lastTouchPlayerId) ?? sim.players[0];
             const min = clamp(
-              Math.round((sim.elapsedHalfSec / settings.halfDurationSeconds) * 45) + (sim.half === 2 ? 45 : 0),
+              Math.round((sim.elapsedHalfSec / matchSettingsRef.current.halfDurationSeconds) * 45) + (sim.half === 2 ? 45 : 0),
               1,
               90
             );
@@ -2425,7 +2439,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
           stadiumHandle.clearGoalCelebration();
           sim.goalCelebrationPlan = null;
 
-          if (settings.slowMoReplayEnabled && sim.replayBuffer.length > 20) {
+          if (matchSettingsRef.current.slowMoReplayEnabled && sim.replayBuffer.length > 20) {
             sim.phase = 'GOAL_REPLAY';
             sim.replayPlaybackIdx = Math.max(0, sim.replayBuffer.length - 96);
             sim.replayTimer = 5.4;
@@ -2512,7 +2526,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
       sim.simTime += dt;
       const baseHalfMin = sim.half === 2 ? 90 : 45;
       const computedMinute = clamp(
-        Math.floor((sim.elapsedHalfSec / settings.halfDurationSeconds) * 45) + (sim.half === 2 ? 45 : 0),
+        Math.floor((sim.elapsedHalfSec / matchSettingsRef.current.halfDurationSeconds) * 45) + (sim.half === 2 ? 45 : 0),
         0,
         baseHalfMin
       );
@@ -2528,12 +2542,12 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
         }
       }
 
-      if (sim.elapsedHalfSec >= settings.halfDurationSeconds) {
+      if (sim.elapsedHalfSec >= matchSettingsRef.current.halfDurationSeconds) {
         if (!sim.inInjuryTime) {
           sim.inInjuryTime = true;
           const added = clamp(1 + Math.floor(sim.stoppageEvents * 0.65), 1, 4);
           sim.addedInjuryMin = added;
-          sim.injuryTimer = added * Math.max(1.8, settings.halfDurationSeconds / 22);
+          sim.injuryTimer = added * Math.max(1.8, matchSettingsRef.current.halfDurationSeconds / 22);
           setInjuryAddedMin(added);
           setBannerText({
             title: `INJURY TIME +${added}'`,
@@ -2577,7 +2591,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
           }
           if (!sim.fullTimeReported) {
             sim.fullTimeReported = true;
-            onMatchComplete?.({
+            onMatchCompleteRef.current?.({
               userScore: sim.stats.userScore,
               aiScore: sim.stats.aiScore,
               goalsByProfileId: { ...sim.goalsByProfileId },
@@ -2612,9 +2626,9 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
         sim.keys.has('ShiftLeft') || sim.keys.has('ShiftRight') || sim.touchSprint;
 
       const diffSpeedMult =
-        settings.difficulty === 'legendary'
+        matchSettingsRef.current.difficulty === 'legendary'
           ? 1.06
-          : settings.difficulty === 'world_class'
+          : matchSettingsRef.current.difficulty === 'world_class'
           ? 0.96
           : 0.84;
 
@@ -3057,7 +3071,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
             const baseTackleProb =
               team === 'user'
                 ? 0.22 + tackleSkillBonus
-                : (settings.difficulty === 'legendary' ? 0.16 : 0.1) + tackleSkillBonus;
+                : (matchSettingsRef.current.difficulty === 'legendary' ? 0.16 : 0.1) + tackleSkillBonus;
             if (rawDist < tackleWindow && carrierHasBall && tackleReady && Math.random() < baseTackleProb) {
               if (team === 'user') sim.userMateDecisionCooldown = 0.62;
               else sim.aiDecisionCooldown = 0.78;
@@ -3901,7 +3915,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
             if (!canReachHeight) continue;
             const grabDist = p.role === 'GK' ? 2.15 : 1.18;
             if (distXZ(p.x, p.z, b.x, b.z) < grabDist) {
-              if (settings.varEnabled && b.pendingOffsideReceiverId === p.id) {
+              if (matchSettingsRef.current.varEnabled && b.pendingOffsideReceiverId === p.id) {
                 sim.stats.varChecks += 1;
                 sim.phase = 'VAR_REVIEW';
                 setPhase('VAR_REVIEW');
@@ -4787,17 +4801,12 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
     executeSkillMove,
     executeTackle,
     gameMode,
-    onMatchComplete,
     resetPositions,
     selection.captainId,
     selection.homeKit,
     selection.awayKit,
     selection.userClub,
-    settings.difficulty,
     settings.graphicsQuality,
-    settings.halfDurationSeconds,
-    settings.slowMoReplayEnabled,
-    settings.varEnabled,
     setupAttackingFreeKick,
     stadium,
     triggerSignatureToast,

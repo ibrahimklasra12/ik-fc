@@ -2561,18 +2561,20 @@ export function buildStadium3D(
       fourthOfficial.head.rotation.y = THREE.MathUtils.clamp(Math.atan2(focusX, 18) * 0.4, -0.5, 0.5);
     }
 
-    // Spectators walking into exterior stadium gates
-    plazaWalkers.forEach((w) => {
-      const march = ((elapsed * 1.6 + w.phase * 2.5) % 16);
-      w.root.position.z = w.baseZ + w.dirZ * march;
-      const walk = Math.sin(elapsed * 7.2 + w.phase);
-      w.leftLeg.rotation.x = walk * 0.35;
-      w.rightLeg.rotation.x = -walk * 0.35;
-      w.leftKnee.rotation.x = Math.max(0, -walk) * 0.4;
-      w.rightKnee.rotation.x = Math.max(0, walk) * 0.4;
-      w.leftArm.rotation.x = -walk * 0.3;
-      w.rightArm.rotation.x = walk * 0.3;
-    });
+    // Spectators walking into exterior stadium gates (light update to save CPU during gameplay)
+    if (plazaWalkers.length > 0 && Math.floor(elapsed * 30) % 2 === 0) {
+      plazaWalkers.forEach((w) => {
+        const march = ((elapsed * 1.6 + w.phase * 2.5) % 16);
+        w.root.position.z = w.baseZ + w.dirZ * march;
+        const walk = Math.sin(elapsed * 7.2 + w.phase);
+        w.leftLeg.rotation.x = walk * 0.35;
+        w.rightLeg.rotation.x = -walk * 0.35;
+        w.leftKnee.rotation.x = Math.max(0, -walk) * 0.4;
+        w.rightKnee.rotation.x = Math.max(0, walk) * 0.4;
+        w.leftArm.rotation.x = -walk * 0.3;
+        w.rightArm.rotation.x = walk * 0.3;
+      });
+    }
 
     if (rainLines && rainPositions) {
       for (let i = 0; i < rainCount; i++) {
