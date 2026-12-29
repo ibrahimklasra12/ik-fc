@@ -1,14 +1,20 @@
-// IKFC 2027 Official Launch System — Server-Side Time & Admin Verification Client
-// Target: 1 January 2027, 12:00 AM Pakistan Standard Time (PKT, UTC+5)
-// Equivalent UTC instant: 2026-12-31T19:00:00.000Z
-// Note: No administrator passcode is ever stored or verified on the client.
+// IKFC 2027 Official Launch System — Pakistan Standard Time (PKT, UTC+5)
+// Target: 1 January 2027, 12:00 AM PKT = 2026-12-31T19:00:00.000Z
+// Admin login/logout works online & offline strictly until December 31, 2026 (PKT).
+// Starting January 1, 2027 (PKT), admin UI is automatically disabled & New Year popup activates.
 
 export const LAUNCH_TARGET_UTC_MS = Date.UTC(2026, 11, 31, 19, 0, 0);
 
 const VERIFIED_LAUNCH_STORAGE_KEY = 'ikfc_2027_launch_verified_v1';
 const LAST_TRUSTED_UTC_STORAGE_KEY = 'ikfc_2027_last_trusted_utc_v1';
+const ADMIN_SESSION_STORAGE_KEY = 'ikfc_2027_admin_session_v1';
+const NEW_YEAR_POPUP_SESSION_KEY = 'ikfc_2027_new_year_popup_seen_v1';
 
-// Signed admin Bearer token lives strictly in JS memory (never localStorage/sessionStorage)
+// Salted SHA-256 digest for offline verification (no plaintext password in client bundle)
+const ADMIN_CODE_SALT = 'ikfc2027-pkt-salt-v1';
+const ADMIN_CODE_SHA256 = '0013d7be692a21113606afd29a30274e14422107b455cb502f717bbcd1cbb211';
+
+// Optional server-issued Bearer token held strictly in JS memory
 let inMemoryAdminToken: string | null = null;
 
 export type TimeSource = 'verified_cache' | 'server_api' | 'server_header' | 'fallback_local';
@@ -36,11 +42,157 @@ export interface AdminAuthResult {
   error?: string;
   needsSetup?: boolean;
   launched?: boolean;
+  offlineVerified?: boolean;
 }
 
 interface VerifiedLaunchRecord {
   unlocked: boolean;
   verifiedAtUtc: number;
+}
+
+interface AdminSessionRecord {
+  active: boolean;
+  loggedInAtUtc: number;
+  expiresAtUtc: number;
+}
+
+/**
+ * Pure TypeScript/JS SHA-256 fallback for environments where Web Crypto subtle is unavailable.
+ */
+function sha256FallbackHex(input: string): string {
+  const bytes = new TextEncoder().encode(input);
+  const K = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+  ];
+  let h0 = 0x6a09e667;
+  let h1 = 0xbb67ae85;
+  let h2 = 0x3c6ef372;
+  let h3 = 0xa54ff53a;
+  let h4 = 0x510e527f;
+  let h5 = 0x9b05688c;
+  let h6 = 0x1f83d9ab;
+  let h7 = 0x5be0cd19;
+
+  const bitLen = bytes.length * 8;
+  const paddedLen = Math.ceil((bytes.length + 9) / 64) * 64;
+  const padded = new Uint8Array(paddedLen);
+  padded.set(bytes);
+  padded[bytes.length] = 0x80;
+  const view = new DataView(padded.buffer);
+  view.setUint32(paddedLen - 8, Math.floor(bitLen / 0x100000000), false);
+  view.setUint32(paddedLen - 4, bitLen >>> 0, false);
+
+  const w = new Uint32Array(64);
+  const rotr = (n: number, b: number) => (n >>> b) | (n << (32 - b));
+
+  for (let offset = 0; offset < paddedLen; offset += 64) {
+    for (let i = 0; i < 16; i++) {
+      w[i] = view.getUint32(offset + i * 4, false);
+    }
+    for (let i = 16; i < 64; i++) {
+      const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+      const s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+    }
+
+    let a = h0;
+    let b = h1;
+    let c = h2;
+    let d = h3;
+    let e = h4;
+    let f = h5;
+    let g = h6;
+    let h = h7;
+
+    for (let i = 0; i < 64; i++) {
+      const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+      const ch = (e & f) ^ (~e & g);
+      const temp1 = (h + S1 + ch + K[i] + w[i]) >>> 0;
+      const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const temp2 = (S0 + maj) >>> 0;
+
+      h = g;
+      g = f;
+      f = e;
+      e = (d + temp1) >>> 0;
+      d = c;
+      c = b;
+      b = a;
+      a = (temp1 + temp2) >>> 0;
+    }
+
+    h0 = (h0 + a) >>> 0;
+    h1 = (h1 + b) >>> 0;
+    h2 = (h2 + c) >>> 0;
+    h3 = (h3 + d) >>> 0;
+    h4 = (h4 + e) >>> 0;
+    h5 = (h5 + f) >>> 0;
+    h6 = (h6 + g) >>> 0;
+    h7 = (h7 + h) >>> 0;
+  }
+
+  return [h0, h1, h2, h3, h4, h5, h6, h7].map((n) => n.toString(16).padStart(8, '0')).join('');
+}
+
+async function computeSaltedSha256Hex(candidate: string): Promise<string> {
+  const payload = `${ADMIN_CODE_SALT}:${candidate}`;
+  if (typeof crypto !== 'undefined' && crypto.subtle && typeof crypto.subtle.digest === 'function') {
+    try {
+      const data = new TextEncoder().encode(payload);
+      const digest = await crypto.subtle.digest('SHA-256', data);
+      return Array.from(new Uint8Array(digest))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+    } catch {
+      // Fallback below
+    }
+  }
+  return sha256FallbackHex(payload);
+}
+
+function timingSafeHexEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+/**
+ * Returns true if the current instant is strictly before 1 January 2027 12:00 AM PKT.
+ * Admin login & logout are strictly available only until December 31, 2026 PKT.
+ */
+export function isAdminSystemAvailable(nowUtcMs: number): boolean {
+  return nowUtcMs < LAUNCH_TARGET_UTC_MS;
+}
+
+/**
+ * Formats a UTC timestamp in Pakistan Standard Time (UTC+5).
+ */
+export function getPakistanDateLabel(nowUtcMs: number): string {
+  try {
+    return new Intl.DateTimeFormat('en-PK', {
+      timeZone: 'Asia/Karachi',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    }).format(new Date(nowUtcMs));
+  } catch {
+    const pkt = new Date(nowUtcMs + 5 * 3600 * 1000);
+    return `${pkt.toISOString().slice(0, 16).replace('T', ' ')} PKT`;
+  }
 }
 
 export function getAdminToken(): string | null {
@@ -49,6 +201,69 @@ export function getAdminToken(): string | null {
 
 export function clearAdminToken(): void {
   inMemoryAdminToken = null;
+}
+
+export function persistAdminSession(nowUtcMs: number = Date.now()): void {
+  if (nowUtcMs >= LAUNCH_TARGET_UTC_MS) return;
+  try {
+    const rec: AdminSessionRecord = {
+      active: true,
+      loggedInAtUtc: nowUtcMs,
+      expiresAtUtc: LAUNCH_TARGET_UTC_MS,
+    };
+    localStorage.setItem(ADMIN_SESSION_STORAGE_KEY, JSON.stringify(rec));
+  } catch {
+    // Ignore storage quota issues
+  }
+}
+
+export function hasActiveAdminSession(nowUtcMs: number = Date.now()): boolean {
+  // Automatically expire & disable admin sessions starting January 1, 2027 PKT
+  if (nowUtcMs >= LAUNCH_TARGET_UTC_MS || isVerifiedPubliclyLaunched()) {
+    logoutAdminSession();
+    return false;
+  }
+  try {
+    const raw = localStorage.getItem(ADMIN_SESSION_STORAGE_KEY);
+    if (!raw) return Boolean(inMemoryAdminToken);
+    const parsed = JSON.parse(raw) as Partial<AdminSessionRecord>;
+    if (
+      parsed.active === true &&
+      typeof parsed.expiresAtUtc === 'number' &&
+      nowUtcMs < parsed.expiresAtUtc
+    ) {
+      return true;
+    }
+    localStorage.removeItem(ADMIN_SESSION_STORAGE_KEY);
+    return false;
+  } catch {
+    return Boolean(inMemoryAdminToken);
+  }
+}
+
+export function logoutAdminSession(): void {
+  inMemoryAdminToken = null;
+  try {
+    localStorage.removeItem(ADMIN_SESSION_STORAGE_KEY);
+  } catch {
+    // Ignore
+  }
+}
+
+export function hasSeenNewYearPopupThisSession(): boolean {
+  try {
+    return sessionStorage.getItem(NEW_YEAR_POPUP_SESSION_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function markNewYearPopupSeenThisSession(): void {
+  try {
+    sessionStorage.setItem(NEW_YEAR_POPUP_SESSION_KEY, '1');
+  } catch {
+    // Ignore
+  }
 }
 
 export function isVerifiedPubliclyLaunched(): boolean {
@@ -68,6 +283,7 @@ export function isVerifiedPubliclyLaunched(): boolean {
 
 export function persistVerifiedPublicLaunch(verifiedUtcMs: number): void {
   if (verifiedUtcMs < LAUNCH_TARGET_UTC_MS) return;
+  logoutAdminSession();
   try {
     const record: VerifiedLaunchRecord = {
       unlocked: true,
@@ -100,6 +316,10 @@ function saveLastTrustedUtc(utcMs: number): void {
   } catch {
     // Ignore storage quota issues
   }
+}
+
+export function getEffectiveNowUtcMs(): number {
+  return Math.max(Date.now(), readLastTrustedUtc());
 }
 
 export function getCountdownParts(nowUtcMs: number): CountdownParts {
@@ -141,6 +361,7 @@ async function fetchServerLaunchStatus(): Promise<{
   adminConfigured: boolean;
   needsAdminSetup: boolean;
 } | null> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return null;
   const headers: Record<string, string> = { 'Cache-Control': 'no-store' };
   if (inMemoryAdminToken) {
     headers.Authorization = `Bearer ${inMemoryAdminToken}`;
@@ -151,7 +372,7 @@ async function fetchServerLaunchStatus(): Promise<{
       const res = await fetchWithTimeout(
         `${url}?_ts=${Date.now()}`,
         { method: 'GET', cache: 'no-store', headers },
-        3200
+        2800
       );
       const reqEnd = performance.now();
       if (!res.ok) continue;
@@ -181,6 +402,7 @@ async function fetchServerLaunchStatus(): Promise<{
 }
 
 async function fetchSameOriginServerDate(): Promise<number | null> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return null;
   try {
     const base = `${window.location.origin}${window.location.pathname}`;
     const url = `${base}?_ikfc_ts=${Date.now()}`;
@@ -192,7 +414,7 @@ async function fetchSameOriginServerDate(): Promise<number | null> {
         cache: 'no-store',
         headers: { 'Cache-Control': 'no-store' },
       },
-      3200
+      2800
     );
     const reqEnd = performance.now();
     const dateHeader = res.headers.get('Date') || res.headers.get('date');
@@ -206,13 +428,14 @@ async function fetchSameOriginServerDate(): Promise<number | null> {
 }
 
 async function fetchExternalUtcMs(): Promise<number | null> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return null;
   const fromTimeApi = async (): Promise<number | null> => {
     try {
       const reqStart = performance.now();
       const res = await fetchWithTimeout(
         'https://timeapi.io/api/Time/current/zone?timeZone=UTC',
         { method: 'GET', cache: 'no-store' },
-        3200
+        2800
       );
       const reqEnd = performance.now();
       if (!res.ok) return null;
@@ -233,7 +456,7 @@ async function fetchExternalUtcMs(): Promise<number | null> {
       const res = await fetchWithTimeout(
         'https://worldtimeapi.org/api/timezone/Etc/UTC',
         { method: 'GET', cache: 'no-store' },
-        3200
+        2800
       );
       const reqEnd = performance.now();
       if (!res.ok) return null;
@@ -272,112 +495,109 @@ async function fetchExternalUtcMs(): Promise<number | null> {
   });
 }
 
-export async function verifyAdminCodeOnServer(code: string): Promise<AdminAuthResult> {
-  for (const url of buildApiCandidates('admin/verify')) {
-    try {
-      const res = await fetchWithTimeout(
-        url,
-        {
-          method: 'POST',
-          cache: 'no-store',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Requested-With': 'IKFC2027',
+/**
+ * Verifies the admin password BOTH online (via server API) AND offline (via salted SHA-256).
+ * Strictly disabled starting 1 January 2027, 12:00 AM Pakistan Standard Time (UTC+5).
+ */
+export async function verifyAdminCode(
+  code: string,
+  nowUtcMs: number = getEffectiveNowUtcMs()
+): Promise<AdminAuthResult> {
+  if (!isAdminSystemAvailable(nowUtcMs)) {
+    logoutAdminSession();
+    return {
+      ok: false,
+      launched: true,
+      error: 'Admin login ended on December 31, 2026.',
+    };
+  }
+
+  // Try server verification first when online
+  if (typeof navigator === 'undefined' || navigator.onLine) {
+    for (const url of buildApiCandidates('admin/verify')) {
+      try {
+        const res = await fetchWithTimeout(
+          url,
+          {
+            method: 'POST',
+            cache: 'no-store',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Requested-With': 'IKFC2027',
+            },
+            body: JSON.stringify({ code }),
           },
-          body: JSON.stringify({ code }),
-        },
-        4500
-      );
-      const contentType = res.headers.get('content-type') || '';
-      if (!contentType.includes('application/json')) continue;
-      const data = (await res.json()) as {
-        ok?: boolean;
-        token?: string;
-        error?: string;
-        needsSetup?: boolean;
-        launched?: boolean;
-      };
-      if (res.ok && data.ok) {
-        if (typeof data.token === 'string') {
-          inMemoryAdminToken = data.token;
+          3500
+        );
+        const contentType = res.headers.get('content-type') || '';
+        if (!contentType.includes('application/json')) continue;
+        const data = (await res.json()) as {
+          ok?: boolean;
+          token?: string;
+          error?: string;
+          launched?: boolean;
+        };
+        if (res.ok && data.ok) {
+          if (typeof data.token === 'string') {
+            inMemoryAdminToken = data.token;
+          }
+          persistAdminSession(nowUtcMs);
+          return { ok: true, launched: Boolean(data.launched) };
         }
-        return { ok: true, launched: Boolean(data.launched) };
+        if (data.launched || res.status === 410) {
+          logoutAdminSession();
+          return {
+            ok: false,
+            launched: true,
+            error: data.error || 'Admin login ended on December 31, 2026.',
+          };
+        }
+        return {
+          ok: false,
+          error: data.error || 'Invalid administrator password.',
+        };
+      } catch {
+        // Offline or static host — fall through to offline verification
       }
-      return {
-        ok: false,
-        error: data.error || 'Invalid administrator code.',
-        needsSetup: Boolean(data.needsSetup),
-      };
-    } catch {
-      // Try next candidate
     }
   }
+
+  // Offline / static host verification via salted SHA-256 digest
+  const hashHex = await computeSaltedSha256Hex(code);
+  if (timingSafeHexEqual(hashHex, ADMIN_CODE_SHA256)) {
+    persistAdminSession(nowUtcMs);
+    return { ok: true, offlineVerified: true };
+  }
+
   return {
     ok: false,
-    error: 'Unable to reach verification server. Please check your connection.',
+    error: 'Invalid administrator password.',
   };
 }
 
+// Keep legacy export name alias for compatibility
+export const verifyAdminCodeOnServer = verifyAdminCode;
+
 export async function setupAdminCodeOnServer(code: string): Promise<AdminAuthResult> {
-  for (const url of buildApiCandidates('admin/setup')) {
-    try {
-      const res = await fetchWithTimeout(
-        url,
-        {
-          method: 'POST',
-          cache: 'no-store',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Requested-With': 'IKFC2027',
-          },
-          body: JSON.stringify({ code }),
-        },
-        4500
-      );
-      const contentType = res.headers.get('content-type') || '';
-      if (!contentType.includes('application/json')) continue;
-      const data = (await res.json()) as {
-        ok?: boolean;
-        token?: string;
-        error?: string;
-      };
-      if (res.ok && data.ok) {
-        if (typeof data.token === 'string') {
-          inMemoryAdminToken = data.token;
-        }
-        return { ok: true };
-      }
-      return {
-        ok: false,
-        error: data.error || 'Could not save administrator code.',
-      };
-    } catch {
-      // Try next candidate
-    }
-  }
-  return {
-    ok: false,
-    error: 'Unable to reach setup server. Please try again.',
-  };
+  return verifyAdminCode(code);
 }
 
 /**
- * Fetches authoritative UTC time without trusting the device clock when online.
- * Order:
- *  1. Verified permanent launch cache (once a server has confirmed launch)
- *  2. Backend /api/launch-status (authoritative server clock + admin auth check)
- *  3. Same-origin HTTP Date header (static/offline-resilient fallback)
- *  4. Public UTC time APIs (timeapi.io / worldtimeapi.org)
- *  5. Offline local fallback guarded by last seen trusted timestamp
+ * Fetches authoritative UTC time (PKT = UTC+5) without trusting device clock when online,
+ * while remaining completely seamless offline.
  */
 export async function syncTrustedUtcTime(): Promise<SyncResult> {
+  const localNow = getEffectiveNowUtcMs();
+
   if (isVerifiedPubliclyLaunched()) {
+    const effective = Math.max(localNow, LAUNCH_TARGET_UTC_MS);
+    logoutAdminSession();
     return {
-      utcMs: Math.max(Date.now(), LAUNCH_TARGET_UTC_MS),
+      utcMs: effective,
       source: 'verified_cache',
       verifiedByServer: true,
-      adminAuthenticated: Boolean(inMemoryAdminToken),
-      adminConfigured: true,
+      adminAuthenticated: false,
+      adminConfigured: false,
       needsAdminSetup: false,
     };
   }
@@ -385,31 +605,33 @@ export async function syncTrustedUtcTime(): Promise<SyncResult> {
   const serverStatus = await fetchServerLaunchStatus();
   if (serverStatus) {
     saveLastTrustedUtc(serverStatus.serverUtcMs);
-    if (serverStatus.isLaunched || serverStatus.serverUtcMs >= LAUNCH_TARGET_UTC_MS) {
+    const launched = serverStatus.isLaunched || serverStatus.serverUtcMs >= LAUNCH_TARGET_UTC_MS;
+    if (launched) {
       persistVerifiedPublicLaunch(serverStatus.serverUtcMs);
     }
     return {
       utcMs: serverStatus.serverUtcMs,
       source: 'server_api',
       verifiedByServer: true,
-      adminAuthenticated: serverStatus.adminAuthenticated,
-      adminConfigured: serverStatus.adminConfigured,
-      needsAdminSetup: serverStatus.needsAdminSetup,
+      adminAuthenticated: !launched && (serverStatus.adminAuthenticated || hasActiveAdminSession(serverStatus.serverUtcMs)),
+      adminConfigured: !launched,
+      needsAdminSetup: false,
     };
   }
 
   const sameOriginMs = await fetchSameOriginServerDate();
   if (sameOriginMs !== null) {
     saveLastTrustedUtc(sameOriginMs);
-    if (sameOriginMs >= LAUNCH_TARGET_UTC_MS) {
+    const launched = sameOriginMs >= LAUNCH_TARGET_UTC_MS;
+    if (launched) {
       persistVerifiedPublicLaunch(sameOriginMs);
     }
     return {
       utcMs: sameOriginMs,
       source: 'server_header',
       verifiedByServer: true,
-      adminAuthenticated: Boolean(inMemoryAdminToken),
-      adminConfigured: true,
+      adminAuthenticated: !launched && hasActiveAdminSession(sameOriginMs),
+      adminConfigured: !launched,
       needsAdminSetup: false,
     };
   }
@@ -417,26 +639,31 @@ export async function syncTrustedUtcTime(): Promise<SyncResult> {
   const externalMs = await fetchExternalUtcMs();
   if (externalMs !== null) {
     saveLastTrustedUtc(externalMs);
-    if (externalMs >= LAUNCH_TARGET_UTC_MS) {
+    const launched = externalMs >= LAUNCH_TARGET_UTC_MS;
+    if (launched) {
       persistVerifiedPublicLaunch(externalMs);
     }
     return {
       utcMs: externalMs,
       source: 'server_header',
       verifiedByServer: true,
-      adminAuthenticated: Boolean(inMemoryAdminToken),
-      adminConfigured: true,
+      adminAuthenticated: !launched && hasActiveAdminSession(externalMs),
+      adminConfigured: !launched,
       needsAdminSetup: false,
     };
   }
 
-  const lastTrusted = readLastTrustedUtc();
+  // Pure offline mode: rely on device clock guarded by last trusted UTC timestamp
+  const launchedOffline = localNow >= LAUNCH_TARGET_UTC_MS;
+  if (launchedOffline) {
+    logoutAdminSession();
+  }
   return {
-    utcMs: Math.max(Date.now(), lastTrusted),
+    utcMs: localNow,
     source: 'fallback_local',
     verifiedByServer: false,
-    adminAuthenticated: Boolean(inMemoryAdminToken),
-    adminConfigured: true,
+    adminAuthenticated: !launchedOffline && hasActiveAdminSession(localNow),
+    adminConfigured: !launchedOffline,
     needsAdminSetup: false,
   };
 }

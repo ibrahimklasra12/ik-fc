@@ -1,4 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  downloadAndVerifyOfflinePack,
+  ESTIMATED_PACK_BYTES,
+  getStorageEstimate,
+  StorageEstimateInfo,
+  verifyOfflinePack,
+} from '../utils/offlineAssets';
 
 interface BeforeInstallPromptEvent extends Event {
   readonly platforms: string[];
@@ -8,8 +15,6 @@ interface BeforeInstallPromptEvent extends Event {
   }>;
   prompt(): Promise<void>;
 }
-
-const OFFLINE_CACHE_NAME = 'ikfc-2027-offline-assets-v1';
 
 export type OfflinePackState = 'idle' | 'downloading' | 'ready' | 'error';
 export type UpdateCheckState =
@@ -34,6 +39,12 @@ export function usePWAInstall() {
   const [isIOS, setIsIOS] = useState(false);
   const [offlineState, setOfflineState] = useState<OfflinePackState>('idle');
   const [downloadProgress, setDownloadProgress] = useState<number>(0);
+  const [completedFiles, setCompletedFiles] = useState<number>(0);
+  const [totalFiles, setTotalFiles] = useState<number>(0);
+  const [downloadedBytes, setDownloadedBytes] = useState<number>(0);
+  const [currentFileLabel, setCurrentFileLabel] = useState<string>('');
+  const [storageInsufficient, setStorageInsufficient] = useState<boolean>(false);
+  const [storageInfo, setStorageInfo] = useState<StorageEstimateInfo | null>(null);
 
   const [updateState, setUpdateState] = useState<UpdateCheckState>('idle');
   const [updateProgress, setUpdateProgress] = useState<number>(0);
@@ -83,23 +94,22 @@ export function usePWAInstall() {
     window.addEventListener('beforeinstallprompt', onBeforeInstallPrompt);
     window.addEventListener('appinstalled', onAppInstalled);
 
-    // Check existing offline cache
-    if ('caches' in window) {
-      caches
-        .open(OFFLINE_CACHE_NAME)
-        .then(async (cache) => {
-          const base = import.meta.env.BASE_URL;
-          const [modelMatch, dracoMatch] = await Promise.all([
-            cache.match(`${base}models/player.glb`),
-            cache.match(`${base}draco/draco_decoder.wasm`),
-          ]);
-          if (modelMatch && dracoMatch) {
-            setOfflineState('ready');
-            setDownloadProgress(100);
-          }
-        })
-        .catch(() => {});
-    }
+    // Check existing verified IndexedDB + Cache Storage pack & device storage quota
+    void getStorageEstimate().then((info) => {
+      if (info) setStorageInfo(info);
+    });
+    void verifyOfflinePack()
+      .then((res) => {
+        setCompletedFiles(res.completedFiles);
+        setTotalFiles(res.totalFiles);
+        setDownloadedBytes(res.downloadedBytes);
+        if (res.verified) {
+          setOfflineState('ready');
+          setDownloadProgress(100);
+          setCurrentFileLabel('Your Game Is Ready! You Can Now Play Offline');
+        }
+      })
+      .catch(() => {});
 
     // Real Service Worker registration + update lifecycle (vite-plugin-pwa outputs sw.js in BASE_URL)
     let onControllerChange: (() => void) | null = null;
@@ -159,68 +169,35 @@ export function usePWAInstall() {
     return outcome;
   }, [deferredPrompt]);
 
-  // Pre-cache all 3D models, Draco decoders, images, icons, and app shell with real progress
+  // Smart resumable download & verification into IndexedDB + Cache Storage
   const downloadOfflineGame = useCallback(async () => {
     if (offlineState === 'downloading') return;
-    if (!('caches' in window)) {
+    if (!('caches' in window) && typeof indexedDB === 'undefined') {
       setOfflineState('error');
+      setCurrentFileLabel('Offline storage is not supported in this browser.');
       return;
     }
 
     setOfflineState('downloading');
-    setDownloadProgress(5);
+    setStorageInsufficient(false);
 
-    const base = import.meta.env.BASE_URL;
-    const coreAssetUrls = [
-      `${base}`,
-      `${base}manifest.webmanifest`,
-      `${base}models/player.glb`,
-      `${base}models/body-bw.png`,
-      `${base}models/body-details.png`,
-      `${base}draco/draco_decoder.js`,
-      `${base}draco/draco_decoder.wasm`,
-      `${base}draco/draco_wasm_wrapper.js`,
-    ];
-    const optionalAssetUrls = [
-      `${base}images/ronaldo-hero.jpg`,
-      `${base}images/messi-hero.jpg`,
-      `${base}images/stadium-bg.jpg`,
-      `${base}assets/aistudio/IMG_E5344_fbdc751b.JPG`,
-      `${base}pwa-192x192.png`,
-      `${base}pwa-512x512.png`,
-      `${base}pwa-maskable-512x512.png`,
-      `${base}apple-touch-icon.png`,
-      `${base}favicon.svg`,
-    ];
-    const allUrls = [...coreAssetUrls, ...optionalAssetUrls];
-
-    try {
-      const cache = await caches.open(OFFLINE_CACHE_NAME);
-      let done = 0;
-      let coreSuccessCount = 0;
-
-      for (const url of allUrls) {
-        const isCore = coreAssetUrls.includes(url);
-        try {
-          const res = await fetch(url, { cache: 'reload' });
-          if (res.ok) {
-            await cache.put(url, res);
-            if (isCore) coreSuccessCount += 1;
-          }
-        } catch {
-          // Recorded via coreSuccessCount check below
-        }
-        done += 1;
-        setDownloadProgress(Math.round((done / allUrls.length) * 100));
+    const finalSnap = await downloadAndVerifyOfflinePack((snap) => {
+      setCompletedFiles(snap.completedFiles);
+      setTotalFiles(snap.totalFiles);
+      setDownloadedBytes(snap.downloadedBytes);
+      setDownloadProgress(snap.progressPct);
+      setCurrentFileLabel(snap.currentFile);
+      setStorageInsufficient(snap.storageInsufficient);
+      if (snap.storageInfo) {
+        setStorageInfo(snap.storageInfo);
       }
+    });
 
-      if (coreSuccessCount >= coreAssetUrls.length - 1) {
-        setOfflineState('ready');
-        setDownloadProgress(100);
-      } else {
-        setOfflineState('error');
-      }
-    } catch {
+    if (finalSnap.verified) {
+      setOfflineState('ready');
+      setDownloadProgress(100);
+      setCurrentFileLabel('Your Game Is Ready! You Can Now Play Offline');
+    } else {
       setOfflineState('error');
     }
   }, [offlineState]);
@@ -230,7 +207,7 @@ export function usePWAInstall() {
     if (!navigator.onLine) {
       setUpdateState('offline');
       setUpdateProgress(0);
-      setUpdateMessage('Offline — playing downloaded version.');
+      setUpdateMessage('Playing downloaded offline version.');
       return;
     }
     if (!('serviceWorker' in navigator)) {
@@ -276,7 +253,6 @@ export function usePWAInstall() {
         return;
       }
 
-      // Brief settle window in case browser finishes fetching updated SW header
       await new Promise((r) => window.setTimeout(r, 650));
       if (reg.waiting && navigator.serviceWorker.controller) {
         waitingWorkerRef.current = reg.waiting;
@@ -319,6 +295,13 @@ export function usePWAInstall() {
     isIOS,
     offlineState,
     downloadProgress,
+    completedFiles,
+    totalFiles,
+    downloadedBytes,
+    currentFileLabel,
+    storageInsufficient,
+    storageInfo,
+    estimatedPackBytes: ESTIMATED_PACK_BYTES,
     promptInstall,
     downloadOfflineGame,
     updateState,

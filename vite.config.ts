@@ -22,7 +22,7 @@ export default defineConfig(() => {
           'images/*.jpg',
           'assets/aistudio/*',
           'models/*.glb',
-          'models/*.png',
+          'models/textures/*.png',
           'draco/*',
         ],
         manifest: {

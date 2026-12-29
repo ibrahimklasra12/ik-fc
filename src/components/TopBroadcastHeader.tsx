@@ -20,6 +20,8 @@ interface TopBroadcastHeaderProps {
   onDismissUpdate: () => void;
   onNavigate: (screen: ScreenId) => void;
   onToggleSound: () => void;
+  showAdminLogout?: boolean;
+  onAdminLogout?: () => void;
 }
 
 export const TopBroadcastHeader: React.FC<TopBroadcastHeaderProps> = ({
@@ -38,6 +40,8 @@ export const TopBroadcastHeader: React.FC<TopBroadcastHeaderProps> = ({
   onDismissUpdate,
   onNavigate,
   onToggleSound,
+  showAdminLogout = false,
+  onAdminLogout,
 }) => {
   const homeClub = CLUBS[userClub] ?? CLUBS.real_madrid;
   const fallbackOpp: ClubId = userClub === 'real_madrid' ? 'fc_barcelona' : 'real_madrid';
@@ -233,6 +237,23 @@ export const TopBroadcastHeader: React.FC<TopBroadcastHeaderProps> = ({
               settings
             </span>
           </button>
+
+          {showAdminLogout && onAdminLogout && (
+            <button
+              type="button"
+              onClick={() => {
+                soundFx.playClick();
+                onAdminLogout();
+              }}
+              title="Log out of Admin mode (available until Dec 31, 2026 PKT)"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded border border-amber-400/55 bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 font-label text-[11px] font-bold uppercase tracking-wider whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+            >
+              <span className="material-symbols-outlined text-sm" aria-hidden="true">
+                logout
+              </span>
+              <span>Admin Logout</span>
+            </button>
+          )}
         </div>
       </div>
 

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { CLUB_ORDER, CLUBS, GAME_MODES, PLAYERS, STADIUMS, STITCH_IMAGES } from '../data/gameData';
 import { OfflinePackState } from '../hooks/usePWAInstall';
 import { CareerSeasonState, ClubId, GameSettings, MatchSelection, ScreenId, SuperstarId } from '../types/game';
+import { formatBytes, StorageEstimateInfo } from '../utils/offlineAssets';
 import { soundFx } from '../utils/soundFx';
 import { AboutCreatorSection } from './AboutCreator';
 
@@ -15,6 +16,13 @@ interface MainMenuProps {
   isIOS: boolean;
   offlineState: OfflinePackState;
   downloadProgress: number;
+  completedFiles?: number;
+  totalFiles?: number;
+  downloadedBytes?: number;
+  currentFileLabel?: string;
+  storageInsufficient?: boolean;
+  storageInfo?: StorageEstimateInfo | null;
+  estimatedPackBytes?: number;
   onPromptInstall: () => Promise<'accepted' | 'dismissed' | 'unavailable'>;
   onDownloadOfflineGame: () => Promise<void>;
   onSelectSuperstar: (star: SuperstarId) => void;
@@ -34,6 +42,13 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   isIOS,
   offlineState,
   downloadProgress,
+  completedFiles = 0,
+  totalFiles = 0,
+  downloadedBytes = 0,
+  currentFileLabel = '',
+  storageInsufficient = false,
+  storageInfo = null,
+  estimatedPackBytes = 28 * 1024 * 1024,
   onPromptInstall,
   onDownloadOfflineGame,
   onSelectSuperstar,
@@ -220,12 +235,30 @@ export const MainMenu: React.FC<MainMenuProps> = ({
               <div className="rounded bg-pitch-green/12 border border-pitch-green/60 px-3 py-2.5 text-xs font-body text-pitch-green flex flex-col gap-1">
                 <div className="flex items-center gap-2 font-display font-bold tracking-wider uppercase text-sm">
                   <span className="material-symbols-outlined text-base shrink-0" aria-hidden="true">offline_pin</span>
-                  <span>OFFLINE – YOU CAN PLAY!</span>
+                  <span>{offlineState === 'ready' ? 'Your Game Is Ready! You Can Now Play Offline' : 'OFFLINE – YOU CAN PLAY!'}</span>
                 </div>
                 <p className="text-[11px] text-emerald-100/90 leading-snug">
-                  You have successfully downloaded IKFC 2027. You can now play offline.
+                  {totalFiles > 0
+                    ? `${completedFiles}/${totalFiles} assets verified locally (${formatBytes(downloadedBytes)}).`
+                    : 'All core game assets are stored locally for offline play.'}
+                  {storageInfo && storageInfo.availableBytes > 0
+                    ? ` Storage free: ${formatBytes(storageInfo.availableBytes)}.`
+                    : ''}
                 </p>
               </div>
+              {offlineState === 'downloading' && (
+                <div className="flex flex-col gap-1">
+                  <div className="w-full h-1.5 rounded-full bg-dark-surface-container-lowest overflow-hidden">
+                    <div
+                      className="h-full bg-electric-blue transition-all duration-150"
+                      style={{ width: `${downloadProgress}%` }}
+                    />
+                  </div>
+                  <p className="text-[10px] font-mono text-metallic-silver truncate">
+                    {currentFileLabel} ({completedFiles}/{totalFiles} • {formatBytes(downloadedBytes)})
+                  </p>
+                </div>
+              )}
               <div className="grid grid-cols-2 gap-gutter-sm">
                 <button
                   type="button"
@@ -240,10 +273,10 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                   </span>
                   <span>
                     {offlineState === 'downloading'
-                      ? `Caching ${downloadProgress}%`
+                      ? `Downloading ${downloadProgress}%`
                       : offlineState === 'ready'
-                      ? 'Cache Verified'
-                      : 'Refresh Offline Cache'}
+                      ? 'Verified Offline'
+                      : 'Download All Assets'}
                   </span>
                 </button>
                 <button
@@ -292,12 +325,42 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                 </button>
               </div>
 
+              <div className="flex items-center justify-between gap-2 text-[10px] font-mono text-metallic-silver px-0.5">
+                <span>
+                  Offline Pack: ~{formatBytes(estimatedPackBytes)}
+                  {totalFiles > 0 ? ` • ${completedFiles}/${totalFiles} files` : ''}
+                </span>
+                {storageInfo && storageInfo.availableBytes > 0 && (
+                  <span>Free: {formatBytes(storageInfo.availableBytes)}</span>
+                )}
+              </div>
+
+              {offlineState === 'idle' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundFx.playConfirm();
+                    void onDownloadOfflineGame();
+                  }}
+                  className="w-full px-3 py-2 rounded border bg-dark-surface-container-low border-dark-outline-variant hover:border-electric-blue text-metallic-silver hover:text-white flex items-center justify-center gap-1.5 font-label text-[11px] uppercase cursor-pointer transition-colors"
+                >
+                  <span className="material-symbols-outlined text-base" aria-hidden="true">download_for_offline</span>
+                  <span>Download Game For Offline Play</span>
+                </button>
+              )}
+
               {offlineState === 'downloading' && (
-                <div className="w-full h-1.5 rounded-full bg-dark-surface-container-lowest overflow-hidden">
-                  <div
-                    className="h-full bg-electric-blue transition-all duration-150"
-                    style={{ width: `${downloadProgress}%` }}
-                  />
+                <div className="flex flex-col gap-1">
+                  <div className="w-full h-1.5 rounded-full bg-dark-surface-container-lowest overflow-hidden">
+                    <div
+                      className="h-full bg-electric-blue transition-all duration-150"
+                      style={{ width: `${downloadProgress}%` }}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between text-[10px] font-mono text-metallic-silver gap-2">
+                    <span className="truncate">{currentFileLabel || 'Downloading assets...'}</span>
+                    <span className="shrink-0">{downloadProgress}% • {formatBytes(downloadedBytes)}</span>
+                  </div>
                 </div>
               )}
 
@@ -305,23 +368,27 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                 <div className="rounded bg-pitch-green/10 border border-pitch-green/50 px-3 py-2 text-xs font-body text-pitch-green flex flex-col gap-0.5">
                   <div className="flex items-center gap-2 font-bold uppercase">
                     <span className="material-symbols-outlined text-base" aria-hidden="true">check_circle</span>
-                    <span>OFFLINE – YOU CAN PLAY!</span>
+                    <span>Your Game Is Ready! You Can Now Play Offline</span>
                   </div>
                   <span className="text-[11px] text-emerald-100/90">
-                    You have successfully downloaded IKFC 2027. You can now play offline.
+                    {completedFiles}/{totalFiles} files verified locally ({formatBytes(downloadedBytes)}).
                   </span>
                 </div>
               )}
 
               {offlineState === 'error' && (
                 <div className="rounded bg-card-red/10 border border-card-red/50 px-3 py-2 text-xs font-body text-card-red flex items-center justify-between gap-2">
-                  <span>Offline download incomplete.</span>
+                  <span>
+                    {storageInsufficient
+                      ? 'Not enough storage space. Free up space and retry.'
+                      : currentFileLabel || 'Offline download paused.'}
+                  </span>
                   <button
                     type="button"
-                    onClick={onDownloadOfflineGame}
-                    className="underline font-semibold cursor-pointer"
+                    onClick={() => void onDownloadOfflineGame()}
+                    className="underline font-semibold shrink-0 cursor-pointer"
                   >
-                    Retry
+                    Resume
                   </button>
                 </div>
               )}

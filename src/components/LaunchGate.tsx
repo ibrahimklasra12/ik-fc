@@ -1,76 +1,98 @@
-import { ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { createContext, ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import {
-  getAdminToken,
   getCountdownParts,
+  getEffectiveNowUtcMs,
+  hasActiveAdminSession,
+  hasSeenNewYearPopupThisSession,
+  isAdminSystemAvailable,
   isVerifiedPubliclyLaunched,
   LAUNCH_TARGET_UTC_MS,
+  logoutAdminSession,
+  markNewYearPopupSeenThisSession,
   persistVerifiedPublicLaunch,
   syncTrustedUtcTime,
 } from '../utils/launchGate';
 import { NewYearLaunchScreen } from './NewYearLaunchScreen';
+import { NewYearWelcomePopup } from './NewYearWelcomePopup';
+
+interface AdminSessionContextValue {
+  isAdminLoggedIn: boolean;
+  canUseAdmin: boolean;
+  logoutAdmin: () => void;
+}
+
+const AdminSessionContext = createContext<AdminSessionContextValue>({
+  isAdminLoggedIn: false,
+  canUseAdmin: false,
+  logoutAdmin: () => {},
+});
+
+export function useAdminSession() {
+  return useContext(AdminSessionContext);
+}
 
 interface LaunchGateProps {
   children: ReactNode;
 }
 
-type GatePhase = 'countdown' | 'celebrating' | 'exiting' | 'unlocked';
+type GatePhase = 'countdown' | 'new_year_popup' | 'exiting' | 'unlocked';
 
-const CELEBRATION_DURATION_MS = 3400;
-const EXIT_FADE_MS = 650;
+const EXIT_FADE_MS = 520;
 
 export function LaunchGate({ children }: LaunchGateProps) {
+  const [nowUtcMs, setNowUtcMs] = useState<number>(() => getEffectiveNowUtcMs());
+  const [isAdminLoggedIn, setIsAdminLoggedIn] = useState<boolean>(() =>
+    hasActiveAdminSession(getEffectiveNowUtcMs())
+  );
+
   const [phase, setPhase] = useState<GatePhase>(() => {
-    if (isVerifiedPubliclyLaunched() || getAdminToken()) {
+    const initialNow = getEffectiveNowUtcMs();
+    if (isVerifiedPubliclyLaunched() || initialNow >= LAUNCH_TARGET_UTC_MS) {
+      return hasSeenNewYearPopupThisSession() ? 'unlocked' : 'new_year_popup';
+    }
+    if (hasActiveAdminSession(initialNow)) {
       return 'unlocked';
     }
     return 'countdown';
   });
 
-  const [nowUtcMs, setNowUtcMs] = useState<number>(() => Date.now());
-  const [needsAdminSetup, setNeedsAdminSetup] = useState<boolean>(false);
-
   // Monotonic anchor to prevent device clock tampering after server sync
-  const anchorUtcRef = useRef<number>(Date.now());
+  const anchorUtcRef = useRef<number>(getEffectiveNowUtcMs());
   const anchorPerfRef = useRef<number>(typeof performance !== 'undefined' ? performance.now() : 0);
   const serverVerifiedRef = useRef<boolean>(false);
-  const alreadyVerifiedRef = useRef<boolean>(isVerifiedPubliclyLaunched());
-  const unlockingRef = useRef<boolean>(false);
   const exitTimerRef = useRef<number | null>(null);
-  const finishTimerRef = useRef<number | null>(null);
 
-  const clearTransitionTimers = useCallback(() => {
+  const clearTimers = useCallback(() => {
     if (exitTimerRef.current !== null) {
       window.clearTimeout(exitTimerRef.current);
       exitTimerRef.current = null;
     }
-    if (finishTimerRef.current !== null) {
-      window.clearTimeout(finishTimerRef.current);
-      finishTimerRef.current = null;
-    }
   }, []);
 
   const enterGameSmoothly = useCallback(() => {
-    clearTransitionTimers();
+    clearTimers();
+    markNewYearPopupSeenThisSession();
     setPhase('exiting');
-    finishTimerRef.current = window.setTimeout(() => {
+    exitTimerRef.current = window.setTimeout(() => {
       setPhase('unlocked');
     }, EXIT_FADE_MS);
-  }, [clearTransitionTimers]);
+  }, [clearTimers]);
 
-  const triggerLaunchCelebration = useCallback(
+  const showNewYearPopup = useCallback(
     (verifiedUtcMs: number | null) => {
-      if (unlockingRef.current) return;
-      unlockingRef.current = true;
+      logoutAdminSession();
+      setIsAdminLoggedIn(false);
       if (verifiedUtcMs !== null && verifiedUtcMs >= LAUNCH_TARGET_UTC_MS) {
         persistVerifiedPublicLaunch(verifiedUtcMs);
       }
-      setNowUtcMs(Math.max(LAUNCH_TARGET_UTC_MS, verifiedUtcMs ?? Date.now()));
-      setPhase('celebrating');
-      exitTimerRef.current = window.setTimeout(() => {
-        enterGameSmoothly();
-      }, CELEBRATION_DURATION_MS);
+      setNowUtcMs(Math.max(LAUNCH_TARGET_UTC_MS, verifiedUtcMs ?? getEffectiveNowUtcMs()));
+      if (!hasSeenNewYearPopupThisSession()) {
+        setPhase('new_year_popup');
+      } else {
+        setPhase('unlocked');
+      }
     },
-    [enterGameSmoothly]
+    []
   );
 
   const performTimeSync = useCallback(async () => {
@@ -78,32 +100,32 @@ export function LaunchGate({ children }: LaunchGateProps) {
     anchorUtcRef.current = res.utcMs;
     anchorPerfRef.current = performance.now();
     serverVerifiedRef.current = res.verifiedByServer;
-    setNeedsAdminSetup(res.needsAdminSetup);
     setNowUtcMs(res.utcMs);
 
-    if (res.adminAuthenticated) {
-      setPhase('unlocked');
+    const launched = res.utcMs >= LAUNCH_TARGET_UTC_MS || isVerifiedPubliclyLaunched();
+    if (launched) {
+      setIsAdminLoggedIn(false);
+      logoutAdminSession();
+      if (res.verifiedByServer && res.utcMs >= LAUNCH_TARGET_UTC_MS) {
+        persistVerifiedPublicLaunch(res.utcMs);
+      }
+      setPhase((prev) => {
+        if (prev === 'countdown') {
+          return hasSeenNewYearPopupThisSession() ? 'unlocked' : 'new_year_popup';
+        }
+        return prev;
+      });
       return;
     }
 
-    if (res.utcMs >= LAUNCH_TARGET_UTC_MS) {
-      if (alreadyVerifiedRef.current) {
-        setPhase('unlocked');
-      } else {
-        alreadyVerifiedRef.current = res.verifiedByServer;
-        triggerLaunchCelebration(res.verifiedByServer ? res.utcMs : null);
-      }
+    const adminActive = res.adminAuthenticated || hasActiveAdminSession(res.utcMs);
+    setIsAdminLoggedIn(adminActive);
+    if (adminActive) {
+      setPhase((prev) => (prev === 'countdown' ? 'unlocked' : prev));
     }
-  }, [triggerLaunchCelebration]);
+  }, []);
 
   useEffect(() => {
-    if (phase === 'unlocked') {
-      if (!isVerifiedPubliclyLaunched()) {
-        void syncTrustedUtcTime();
-      }
-      return;
-    }
-
     void performTimeSync();
 
     const onOnline = () => {
@@ -121,65 +143,83 @@ export function LaunchGate({ children }: LaunchGateProps) {
       window.removeEventListener('online', onOnline);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [phase, performTimeSync]);
+  }, [performTimeSync]);
 
-  // High-precision monotonic countdown loop (cannot be bypassed by changing device clock)
+  // Continuous PKT clock watch (works both online & offline for Dec 31 → Jan 1 transition)
   useEffect(() => {
-    if (phase !== 'countdown') return;
-
-    const timer = window.setInterval(() => {
+    const interval = window.setInterval(() => {
       const current = anchorUtcRef.current + (performance.now() - anchorPerfRef.current);
       setNowUtcMs(current);
       const parts = getCountdownParts(current);
-      if (parts.isLaunched && !unlockingRef.current) {
-        if (serverVerifiedRef.current) {
-          triggerLaunchCelebration(current);
-        } else {
-          void performTimeSync().then(() => {
-            const refreshed = anchorUtcRef.current + (performance.now() - anchorPerfRef.current);
-            if (refreshed >= LAUNCH_TARGET_UTC_MS && !unlockingRef.current) {
-              triggerLaunchCelebration(serverVerifiedRef.current ? refreshed : null);
-            }
-          });
+      if (parts.isLaunched) {
+        if (isAdminLoggedIn) {
+          logoutAdminSession();
+          setIsAdminLoggedIn(false);
+        }
+        if (phase === 'countdown') {
+          showNewYearPopup(serverVerifiedRef.current ? current : null);
         }
       }
-    }, 250);
+    }, phase === 'countdown' ? 250 : 5000);
 
-    return () => window.clearInterval(timer);
-  }, [phase, performTimeSync, triggerLaunchCelebration]);
+    return () => window.clearInterval(interval);
+  }, [isAdminLoggedIn, phase, showNewYearPopup]);
 
   useEffect(() => {
-    return () => {
-      clearTransitionTimers();
-    };
-  }, [clearTransitionTimers]);
+    return () => clearTimers();
+  }, [clearTimers]);
 
   const handleAdminUnlock = useCallback(() => {
-    clearTransitionTimers();
-    setNeedsAdminSetup(false);
+    const current = Math.max(getEffectiveNowUtcMs(), anchorUtcRef.current + (performance.now() - anchorPerfRef.current));
+    if (!isAdminSystemAvailable(current)) {
+      showNewYearPopup(current);
+      return;
+    }
+    clearTimers();
+    setIsAdminLoggedIn(true);
     setPhase('unlocked');
-  }, [clearTransitionTimers]);
+  }, [clearTimers, showNewYearPopup]);
 
-  if (phase === 'unlocked') {
-    return <>{children}</>;
-  }
+  const handleAdminLogout = useCallback(() => {
+    logoutAdminSession();
+    setIsAdminLoggedIn(false);
+    const current = Math.max(getEffectiveNowUtcMs(), anchorUtcRef.current + (performance.now() - anchorPerfRef.current));
+    if (isAdminSystemAvailable(current)) {
+      setPhase('countdown');
+    }
+  }, []);
+
+  const canUseAdmin = isAdminSystemAvailable(nowUtcMs) && !isVerifiedPubliclyLaunched();
 
   return (
-    <div
-      className={`transition-opacity duration-[650ms] ease-out ${
-        phase === 'exiting' ? 'opacity-0 pointer-events-none' : 'opacity-100'
-      }`}
+    <AdminSessionContext.Provider
+      value={{
+        isAdminLoggedIn: canUseAdmin && isAdminLoggedIn,
+        canUseAdmin,
+        logoutAdmin: handleAdminLogout,
+      }}
     >
-      <NewYearLaunchScreen
-        nowUtcMs={nowUtcMs}
-        celebrating={phase === 'celebrating' || phase === 'exiting'}
-        needsAdminSetup={needsAdminSetup}
-        onAdminUnlock={handleAdminUnlock}
-        onEnterGame={enterGameSmoothly}
-        onRefreshStatus={() => {
-          void performTimeSync();
-        }}
-      />
-    </div>
+      {phase === 'unlocked' ? (
+        children
+      ) : phase === 'new_year_popup' || phase === 'exiting' ? (
+        <>
+          <div className={phase === 'exiting' ? 'opacity-100' : 'opacity-0 pointer-events-none'}>
+            {children}
+          </div>
+          <NewYearWelcomePopup onEnterGame={enterGameSmoothly} />
+        </>
+      ) : (
+        <NewYearLaunchScreen
+          nowUtcMs={nowUtcMs}
+          celebrating={false}
+          needsAdminSetup={false}
+          onAdminUnlock={handleAdminUnlock}
+          onEnterGame={enterGameSmoothly}
+          onRefreshStatus={() => {
+            void performTimeSync();
+          }}
+        />
+      )}
+    </AdminSessionContext.Provider>
   );
 }

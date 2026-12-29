@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { readOfflineAssetBlob } from '../utils/offlineAssets';
 
 export interface LoadedPlayerAssets {
   scene: THREE.Group;
@@ -15,14 +16,33 @@ export interface LoadedPlayerAssets {
 
 let cachedAssetsPromise: Promise<LoadedPlayerAssets> | null = null;
 
-function loadImage(url: string): Promise<HTMLImageElement> {
+function loadImage(url: string, revokeAfter = false): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.crossOrigin = 'anonymous';
-    img.onload = () => resolve(img);
-    img.onerror = (err) => reject(new Error(`Failed to load image: ${url} (${String(err)})`));
+    img.onload = () => {
+      if (revokeAfter) URL.revokeObjectURL(url);
+      resolve(img);
+    };
+    img.onerror = (err) => {
+      if (revokeAfter) URL.revokeObjectURL(url);
+      reject(new Error(`Failed to load image: ${url} (${String(err)})`));
+    };
     img.src = url;
   });
+}
+
+async function loadImagePreferOffline(url: string): Promise<HTMLImageElement> {
+  try {
+    const blob = await readOfflineAssetBlob(url);
+    if (blob && blob.size > 0) {
+      const objectUrl = URL.createObjectURL(blob);
+      return await loadImage(objectUrl, true);
+    }
+  } catch {
+    // Fall back to direct URL load
+  }
+  return loadImage(url, false);
 }
 
 function extractMaterialImage(root: THREE.Object3D, materialName: string): HTMLImageElement | null {
@@ -52,6 +72,7 @@ export function loadPlayerAssets(): Promise<LoadedPlayerAssets> {
   cachedAssetsPromise = (async () => {
     const rawBase = import.meta.env.BASE_URL || '/';
     const base = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
+    const modelUrl = `${base}models/player.glb`;
 
     const dracoLoader = new DRACOLoader();
     dracoLoader.setDecoderPath(`${base}draco/`);
@@ -60,17 +81,44 @@ export function loadPlayerAssets(): Promise<LoadedPlayerAssets> {
     const gltfLoader = new GLTFLoader();
     gltfLoader.setDRACOLoader(dracoLoader);
 
-    const [gltf, bodyBwImg, bodyDetailsImg] = await Promise.all([
-      new Promise<{ scene: THREE.Group; animations: THREE.AnimationClip[] }>((resolve, reject) => {
+    // Prefer IndexedDB / Cache Storage blob for zero-latency offline loading
+    const loadGltf = async (): Promise<{ scene: THREE.Group; animations: THREE.AnimationClip[] }> => {
+      try {
+        const offlineBlob = await readOfflineAssetBlob(modelUrl);
+        if (offlineBlob && offlineBlob.size > 0) {
+          const objectUrl = URL.createObjectURL(offlineBlob);
+          try {
+            return await new Promise<{ scene: THREE.Group; animations: THREE.AnimationClip[] }>(
+              (resolve, reject) => {
+                gltfLoader.load(
+                  objectUrl,
+                  (res) => resolve({ scene: res.scene, animations: res.animations }),
+                  undefined,
+                  (err) => reject(err)
+                );
+              }
+            );
+          } finally {
+            URL.revokeObjectURL(objectUrl);
+          }
+        }
+      } catch {
+        // Fallback to standard URL load (served via SW cache or network)
+      }
+      return new Promise<{ scene: THREE.Group; animations: THREE.AnimationClip[] }>((resolve, reject) => {
         gltfLoader.load(
-          `${base}models/player.glb`,
+          modelUrl,
           (res) => resolve({ scene: res.scene, animations: res.animations }),
           undefined,
           (err) => reject(err)
         );
-      }),
-      loadImage(`${base}models/textures/body-bw.png`),
-      loadImage(`${base}models/textures/body-details.png`),
+      });
+    };
+
+    const [gltf, bodyBwImg, bodyDetailsImg] = await Promise.all([
+      loadGltf(),
+      loadImagePreferOffline(`${base}models/textures/body-bw.png`),
+      loadImagePreferOffline(`${base}models/textures/body-details.png`),
     ]);
 
     const shirtOverlayImg = extractMaterialImage(gltf.scene, 'Shirt_Material');

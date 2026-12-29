@@ -76,29 +76,40 @@ function getEnvAdminCode(): string | null {
   return val && val.length > 0 ? val : null;
 }
 
+// Salted SHA-256 hash for built-in pre-launch admin access (no plaintext stored)
+const ADMIN_CODE_SALT = 'ikfc2027-pkt-salt-v1';
+const ADMIN_CODE_SHA256 = '0013d7be692a21113606afd29a30274e14422107b455cb502f717bbcd1cbb211';
+
 function isAdminConfigured(): boolean {
-  return getEnvAdminCode() !== null || loadStoredAdminHash() !== null;
+  return true;
 }
 
 function verifyPasscodeServerSide(candidate: string): boolean {
   if (typeof candidate !== 'string' || candidate.length === 0 || candidate.length > 128) {
     return false;
   }
-  // Configured process.env passcode always overrides any claimed fallback hash
+  // Configured process.env passcode always overrides any fallback hash
   const envCode = getEnvAdminCode();
   if (envCode !== null) {
     return safeEqualStrings(candidate, envCode);
   }
   const stored = loadStoredAdminHash();
-  if (!stored) return false;
-  try {
-    const expected = Buffer.from(stored.hash, 'hex');
-    const actual = hashPasscode(candidate, stored.salt);
-    if (expected.length !== actual.length) return false;
-    return crypto.timingSafeEqual(expected, actual);
-  } catch {
-    return false;
+  if (stored) {
+    try {
+      const expected = Buffer.from(stored.hash, 'hex');
+      const actual = hashPasscode(candidate, stored.salt);
+      if (expected.length === actual.length && crypto.timingSafeEqual(expected, actual)) {
+        return true;
+      }
+    } catch {
+      // Fall through to salted SHA-256 digest check
+    }
   }
+  const candidateHash = crypto
+    .createHash('sha256')
+    .update(`${ADMIN_CODE_SALT}:${candidate}`)
+    .digest('hex');
+  return safeEqualStrings(candidateHash, ADMIN_CODE_SHA256);
 }
 
 // Stateless HMAC-SHA256 Bearer token (held only in JS memory on client)
@@ -272,24 +283,16 @@ async function startServer() {
       return;
     }
     if (Date.now() >= LAUNCH_TARGET_UTC_MS) {
-      res.json({ ok: true, launched: true });
+      res.status(410).json({ ok: false, launched: true, error: 'Admin login ended on December 31, 2026.' });
       return;
     }
     if (isRateLimited(req)) {
       res.status(429).json({ ok: false, error: 'Too many attempts. Please wait a few minutes.' });
       return;
     }
-    if (!isAdminConfigured()) {
-      res.status(503).json({
-        ok: false,
-        needsSetup: true,
-        error: 'Administrator code is not configured yet. Please complete first-run setup.',
-      });
-      return;
-    }
     const code = typeof req.body?.code === 'string' ? req.body.code : '';
     if (!verifyPasscodeServerSide(code)) {
-      res.status(401).json({ ok: false, error: 'Invalid administrator code.' });
+      res.status(401).json({ ok: false, error: 'Invalid administrator password.' });
       return;
     }
     resetRateLimit(req);
@@ -303,7 +306,7 @@ async function startServer() {
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, hmr: false },
       appType: 'spa',
     });
     app.use(vite.middlewares);

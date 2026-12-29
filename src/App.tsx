@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { CareerMode } from './components/CareerMode';
 import { LandscapeGuardOverlay } from './components/LandscapeGuardOverlay';
-import { LaunchGate } from './components/LaunchGate';
+import { LaunchGate, useAdminSession } from './components/LaunchGate';
 import { MainMenu } from './components/MainMenu';
 import { MatchEngine } from './components/MatchEngine';
 import { PlayerSelection } from './components/PlayerSelection';
@@ -62,6 +62,7 @@ function IKFCGameApp() {
   const [bgImgErr, setBgImgErr] = useState(false);
 
   const isOnline = useOnlineStatus();
+  const { isAdminLoggedIn, canUseAdmin, logoutAdmin } = useAdminSession();
   const { needsRotatePrompt, tryLockLandscape } = useLandscapeOrientation();
   const {
     canPromptInstall,
@@ -69,6 +70,13 @@ function IKFCGameApp() {
     isIOS,
     offlineState,
     downloadProgress,
+    completedFiles,
+    totalFiles,
+    downloadedBytes,
+    currentFileLabel,
+    storageInsufficient,
+    storageInfo,
+    estimatedPackBytes,
     promptInstall,
     downloadOfflineGame,
     updateState,
@@ -343,6 +351,8 @@ function IKFCGameApp() {
         onDismissUpdate={dismissUpdateNotice}
         onNavigate={setScreen}
         onToggleSound={handleToggleSound}
+        showAdminLogout={canUseAdmin && isAdminLoggedIn}
+        onAdminLogout={logoutAdmin}
       />
 
       {screen === 'MAIN_MENU' && (
@@ -356,6 +366,13 @@ function IKFCGameApp() {
           isIOS={isIOS}
           offlineState={offlineState}
           downloadProgress={downloadProgress}
+          completedFiles={completedFiles}
+          totalFiles={totalFiles}
+          downloadedBytes={downloadedBytes}
+          currentFileLabel={currentFileLabel}
+          storageInsufficient={storageInsufficient}
+          storageInfo={storageInfo}
+          estimatedPackBytes={estimatedPackBytes}
           onPromptInstall={promptInstall}
           onDownloadOfflineGame={downloadOfflineGame}
           onSelectSuperstar={handleSelectSuperstar}
