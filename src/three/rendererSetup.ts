@@ -175,7 +175,7 @@ export function createStadiumRenderer(
     const dpr = window.devicePixelRatio || 1;
     if (tier === 'software' || tier === 'low') return 1;
     if (tier === 'medium') return Math.min(dpr, 1.0);
-    if (tier === 'high') return Math.min(dpr, 1.25);
+    if (tier === 'high') return Math.min(dpr, 1.15);
     return Math.min(dpr, 1.5);
   };
 

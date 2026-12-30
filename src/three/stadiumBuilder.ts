@@ -840,15 +840,15 @@ export function buildStadium3D(
   const seatHeadGeo = new THREE.BoxGeometry(0.42, 0.22, 0.14);
   const seatBaseGeo = new THREE.BoxGeometry(0.56, 0.12, 0.54);
   const seatPedestalGeo = new THREE.CylinderGeometry(0.06, 0.08, 0.44, 10);
-  const seatHomeMat = new THREE.MeshPhysicalMaterial({
+  const seatHomeMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color(homeClub?.colors.homePrimary ?? '#f8fafc'),
-    roughness: 0.34,
-    clearcoat: 0.28,
+    roughness: 0.38,
+    metalness: 0.08,
   });
-  const seatAwayMat = new THREE.MeshPhysicalMaterial({
+  const seatAwayMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color(awayClub?.colors.homePrimary ?? '#00529f'),
-    roughness: 0.34,
-    clearcoat: 0.28,
+    roughness: 0.38,
+    metalness: 0.08,
   });
   const seatTrimMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.48, metalness: 0.35 });
   disposables.push(

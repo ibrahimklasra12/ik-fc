@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AdminDashboardModal } from './components/AdminDashboardModal';
 import { CareerMode } from './components/CareerMode';
 import { LandscapeGuardOverlay } from './components/LandscapeGuardOverlay';
 import { LaunchGate, useAdminSession } from './components/LaunchGate';
@@ -30,6 +31,7 @@ import {
   SuperstarId,
 } from './types/game';
 import { musicEngine } from './utils/musicEngine';
+import { playerTracker } from './utils/playerTracker';
 import { soundFx } from './utils/soundFx';
 
 const SETTINGS_STORAGE_KEY = 'ik_fc_2026_settings_v3';
@@ -87,6 +89,8 @@ function IKFCGameApp() {
     dismissUpdateNotice,
   } = usePWAInstall();
 
+  const [adminPanelOpen, setAdminPanelOpen] = useState(false);
+
   const [settings, setSettings] = useState<GameSettings>(() => {
     const loaded = loadStored(SETTINGS_STORAGE_KEY, DEFAULT_SETTINGS);
     return {
@@ -114,16 +118,27 @@ function IKFCGameApp() {
     }
   });
 
-  // Unlock background music safely on first user gesture
+  // Unlock background music safely on first user gesture & start global player tracker
   useEffect(() => {
+    playerTracker.init();
     const unlock = () => musicEngine.unlockFromGesture();
     window.addEventListener('pointerdown', unlock, { once: true, passive: true });
     window.addEventListener('keydown', unlock, { once: true, passive: true });
     return () => {
       window.removeEventListener('pointerdown', unlock);
       window.removeEventListener('keydown', unlock);
+      playerTracker.dispose();
     };
   }, []);
+
+  // Sync current screen/club/superstar to player tracker
+  useEffect(() => {
+    playerTracker.setContext({
+      screen,
+      clubId: selection.userClub,
+      superstar: selection.featuredSuperstar,
+    });
+  }, [screen, selection.userClub, selection.featuredSuperstar]);
 
   // Sync audio & music engine volumes + settings persistence
   useEffect(() => {
@@ -372,6 +387,7 @@ function IKFCGameApp() {
         onToggleSound={handleToggleSound}
         showAdminLogout={canUseAdmin && isAdminLoggedIn}
         onAdminLogout={logoutAdmin}
+        onOpenAdminPanel={() => setAdminPanelOpen(true)}
       />
 
       {screen === 'MAIN_MENU' && (
@@ -507,6 +523,13 @@ function IKFCGameApp() {
         visible={needsRotatePrompt}
         onRetryLock={() => tryLockLandscape(true)}
       />
+
+      {canUseAdmin && isAdminLoggedIn && (
+        <AdminDashboardModal
+          isOpen={adminPanelOpen}
+          onClose={() => setAdminPanelOpen(false)}
+        />
+      )}
     </div>
   );
 }

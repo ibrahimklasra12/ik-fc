@@ -22,6 +22,7 @@ interface TopBroadcastHeaderProps {
   onToggleSound: () => void;
   showAdminLogout?: boolean;
   onAdminLogout?: () => void;
+  onOpenAdminPanel?: () => void;
 }
 
 export const TopBroadcastHeader: React.FC<TopBroadcastHeaderProps> = ({
@@ -42,6 +43,7 @@ export const TopBroadcastHeader: React.FC<TopBroadcastHeaderProps> = ({
   onToggleSound,
   showAdminLogout = false,
   onAdminLogout,
+  onOpenAdminPanel,
 }) => {
   const homeClub = CLUBS[userClub] ?? CLUBS.real_madrid;
   const fallbackOpp: ClubId = userClub === 'real_madrid' ? 'fc_barcelona' : 'real_madrid';
@@ -237,6 +239,23 @@ export const TopBroadcastHeader: React.FC<TopBroadcastHeaderProps> = ({
               settings
             </span>
           </button>
+
+          {showAdminLogout && onOpenAdminPanel && (
+            <button
+              type="button"
+              onClick={() => {
+                soundFx.playClick();
+                onOpenAdminPanel();
+              }}
+              title="Open Global Admin Assistant & Player Tracker"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded border border-electric-blue/55 bg-electric-blue/15 hover:bg-electric-blue/25 text-electric-blue font-label text-[11px] font-bold uppercase tracking-wider whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+            >
+              <span className="material-symbols-outlined text-sm" aria-hidden="true">
+                support_agent
+              </span>
+              <span>Admin Panel</span>
+            </button>
+          )}
 
           {showAdminLogout && onAdminLogout && (
             <button

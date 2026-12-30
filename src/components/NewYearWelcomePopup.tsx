@@ -93,7 +93,7 @@ export function NewYearWelcomePopup({ onEnterGame }: NewYearWelcomePopupProps) {
 
     let width = window.innerWidth;
     let height = window.innerHeight;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
 
     const resize = () => {
       width = window.innerWidth;
@@ -144,6 +144,11 @@ export function NewYearWelcomePopup({ onEnterGame }: NewYearWelcomePopupProps) {
     let rafId = 0;
 
     const tick = (now: number) => {
+      if (document.hidden) {
+        last = now;
+        rafId = requestAnimationFrame(tick);
+        return;
+      }
       const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
       last = now;
       ctx.clearRect(0, 0, width, height);
@@ -161,19 +166,17 @@ export function NewYearWelcomePopup({ onEnterGame }: NewYearWelcomePopupProps) {
         const twinkle = 0.55 + Math.sin(e.phase) * 0.45;
         ctx.globalAlpha = e.alpha * twinkle;
         ctx.fillStyle = '#FCD34D';
-        ctx.beginPath();
-        ctx.arc(e.x, e.y, e.size, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.fillRect(e.x - e.size * 0.5, e.y - e.size * 0.5, e.size, e.size);
       }
 
       cooldown -= dt;
-      if (cooldown <= 0) {
+      if (cooldown <= 0 && sparks.length < 220) {
         burst(
           width * (0.14 + Math.random() * 0.72),
           height * (0.14 + Math.random() * 0.34),
-          32 + Math.floor(Math.random() * 20)
+          28 + Math.floor(Math.random() * 14)
         );
-        cooldown = 0.8 + Math.random() * 0.7;
+        cooldown = 0.9 + Math.random() * 0.7;
       }
 
       for (let i = sparks.length - 1; i >= 0; i--) {
@@ -190,9 +193,7 @@ export function NewYearWelcomePopup({ onEnterGame }: NewYearWelcomePopupProps) {
         const alpha = Math.max(0, 1 - s.life / s.maxLife);
         ctx.globalAlpha = alpha;
         ctx.fillStyle = s.color;
-        ctx.beginPath();
-        ctx.arc(s.x, s.y, s.size, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.fillRect(s.x - s.size * 0.5, s.y - s.size * 0.5, s.size * 1.4, s.size * 1.4);
       }
       ctx.globalAlpha = 1;
       rafId = requestAnimationFrame(tick);

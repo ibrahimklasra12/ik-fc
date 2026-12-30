@@ -43,6 +43,7 @@ import {
 import { ClubId, GameSettings, MatchCompleteReport, MatchSelection, PlayerProfile, WeatherMode } from '../types/game';
 import { requestLandscapeOrientation } from '../hooks/useLandscapeOrientation';
 import { musicEngine } from '../utils/musicEngine';
+import { playerTracker } from '../utils/playerTracker';
 import { soundFx } from '../utils/soundFx';
 import {
   createPresentationStages,
@@ -1907,6 +1908,8 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
     const activeIndicator: ActiveIndicatorHandle = createActivePlayerIndicator();
     scene.add(activeIndicator.group);
     const shirtCloth = new ShirtClothSim(scene);
+    playerTracker.setContext({ screen: 'MATCH', phase: 'INTRO', clubId: selection.userClub, superstar: selection.featuredSuperstar });
+    playerTracker.trackEvent('match_start', `${userClub.shortCode} vs ${aiDisplayShort}`);
 
     // 3D Turf & Grass Spray Particle Pool for kicks, tackles & SIUUU stomps
     const TURF_POOL = 48;
@@ -2071,6 +2074,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
         sim.netRipple.left = 1;
       }
       setStats({ ...sim.stats });
+      playerTracker.trackEvent('goal_scored', `${scorer.shortName} (${scoringTeam === 'user' ? userClub.shortCode : aiDisplayShort}) ${minute}'`);
 
       sim.goalsByProfileId[scorer.profileId] = (sim.goalsByProfileId[scorer.profileId] ?? 0) + 1;
       if (
@@ -2591,6 +2595,17 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
           }
           if (!sim.fullTimeReported) {
             sim.fullTimeReported = true;
+            const matchRes =
+              sim.stats.userScore > sim.stats.aiScore
+                ? 'win'
+                : sim.stats.userScore < sim.stats.aiScore
+                ? 'loss'
+                : 'draw';
+            playerTracker.trackEvent(
+              'match_complete',
+              `FT ${userClub.shortCode} ${sim.stats.userScore}-${sim.stats.aiScore} ${aiDisplayShort}`,
+              { result: matchRes }
+            );
             onMatchCompleteRef.current?.({
               userScore: sim.stats.userScore,
               aiScore: sim.stats.aiScore,
@@ -4696,6 +4711,8 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
     let lastNow = performance.now();
     let accumulator = 0;
     let visualElapsed = 0;
+    let fpsSampleTime = 0;
+    let fpsSampleFrames = 0;
 
     const handleVisibilityChange = () => {
       if (!document.hidden) {
@@ -4713,6 +4730,15 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
 
       if (!isSoftwareGl) {
         reportFrameDt(rawDt);
+      }
+      if (rawDt > 0 && rawDt < 0.5 && !document.hidden) {
+        fpsSampleTime += rawDt;
+        fpsSampleFrames += 1;
+        if (fpsSampleTime >= 5.0) {
+          playerTracker.reportFpsSample(fpsSampleFrames / fpsSampleTime);
+          fpsSampleTime = 0;
+          fpsSampleFrames = 0;
+        }
       }
 
       const clampedDt = Math.min(rawDt, MAX_FRAME_DT);

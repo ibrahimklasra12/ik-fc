@@ -190,7 +190,7 @@ export function NewYearLaunchScreen({
 
     let width = window.innerWidth;
     let height = window.innerHeight;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
 
     const resize = () => {
       width = window.innerWidth;
@@ -240,7 +240,17 @@ export function NewYearLaunchScreen({
     let lastTime = performance.now();
     let rafId = 0;
 
+    const spawnFireworkCap = (cx: number, cy: number, count: number) => {
+      if (bursts.length > 220) return;
+      spawnFirework(cx, cy, Math.min(count, 220 - bursts.length + 20));
+    };
+
     const tick = (now: number) => {
+      if (document.hidden) {
+        lastTime = now;
+        rafId = requestAnimationFrame(tick);
+        return;
+      }
       const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
       lastTime = now;
 
@@ -260,33 +270,31 @@ export function NewYearLaunchScreen({
         const twinkle = 0.55 + Math.sin(p.twinklePhase) * 0.45;
         ctx.globalAlpha = p.alpha * twinkle;
         ctx.fillStyle = p.isGold ? '#FCD34D' : '#F8FAFC';
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.fillRect(p.x - p.size * 0.5, p.y - p.size * 0.5, p.size, p.size);
       }
 
       burstCooldown -= dt;
       if (celebratingRef.current && !celebWaveDone) {
         celebWaveDone = true;
-        spawnFirework(width * 0.25, height * 0.3, 44);
-        spawnFirework(width * 0.75, height * 0.28, 44);
-        spawnFirework(width * 0.5, height * 0.24, 56);
-        burstCooldown = 0.45;
+        spawnFireworkCap(width * 0.25, height * 0.3, 36);
+        spawnFireworkCap(width * 0.75, height * 0.28, 36);
+        spawnFireworkCap(width * 0.5, height * 0.24, 44);
+        burstCooldown = 0.55;
       } else if (burstCooldown <= 0) {
         if (celebratingRef.current) {
-          spawnFirework(
+          spawnFireworkCap(
             width * (0.16 + Math.random() * 0.68),
             height * (0.16 + Math.random() * 0.36),
-            36
+            28
           );
-          burstCooldown = 0.5 + Math.random() * 0.35;
+          burstCooldown = 0.65 + Math.random() * 0.35;
         } else {
-          spawnFirework(
+          spawnFireworkCap(
             width * (0.18 + Math.random() * 0.64),
             height * (0.12 + Math.random() * 0.24),
-            18
+            16
           );
-          burstCooldown = 2.6 + Math.random() * 2.2;
+          burstCooldown = 2.8 + Math.random() * 2.2;
         }
       }
 
@@ -305,9 +313,7 @@ export function NewYearLaunchScreen({
 
         ctx.globalAlpha = Math.max(0, b.alpha);
         ctx.fillStyle = b.color;
-        ctx.beginPath();
-        ctx.arc(b.x, b.y, b.size, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.fillRect(b.x - b.size * 0.5, b.y - b.size * 0.5, b.size * 1.4, b.size * 1.4);
       }
 
       ctx.globalAlpha = 1;
