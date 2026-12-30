@@ -140,7 +140,7 @@ export function buildOfflineAssetList(): OfflineManifestItem[] {
       label: 'Messi Superstar Portrait',
       core: false,
     },
-    { url: `${base}assets/aistudio/IMG_E5344_fbdc751b.JPG`, label: 'Creator Profile Photo', core: false },
+    { url: `${base}assets/aistudio/1000127735_3a0eaad3.png`, label: 'Creator Profile Photo', core: false },
     { url: `${base}src/assets/images/new_year_stadium_launch_1798557334654.jpg`, label: 'New Year Stadium Art', core: false },
     { url: `${base}pwa-192x192.png`, label: 'App Icon (192px)', core: false },
     { url: `${base}pwa-512x512.png`, label: 'App Icon (512px)', core: false },

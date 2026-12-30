@@ -1,7 +1,7 @@
 import React from 'react';
 import { X } from 'lucide-react';
 
-const OWNER_PHOTO_URL = `${import.meta.env.BASE_URL}assets/aistudio/IMG_E5344_fbdc751b.JPG`;
+const OWNER_PHOTO_URL = `${import.meta.env.BASE_URL}assets/aistudio/1000127735_3a0eaad3.png`;
 
 interface AboutCreatorContentProps {
   compact?: boolean;
@@ -35,7 +35,7 @@ export const AboutCreatorSection: React.FC<AboutCreatorContentProps> = ({ compac
             <img
               src={OWNER_PHOTO_URL}
               alt="Ibrahim Klasra, Owner and Creator of IKFC 2027"
-              className="w-full h-full object-cover object-top scale-[1.12] origin-top"
+              className="w-full h-full object-cover object-top"
             />
           </div>
           <div
