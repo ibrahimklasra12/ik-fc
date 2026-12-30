@@ -27,12 +27,12 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/ik-fc/',
-          name: 'IKFC 2027',
-          short_name: 'IKFC 2027',
+          name: 'IK FC 27',
+          short_name: 'IKFC 27',
           description:
-            'IKFC 2027 (Version 1.0) — Created & Owned by Ibrahim Klasra. Official Launch: 1 January 2027. Premium 3D football with authentic kits, manual switching, smart AI, multi-angle replays, and offline play.',
-          theme_color: '#080E1D',
-          background_color: '#080E1D',
+            'IK FC 27 (IKFC 27) — Created & Owned by Ibrahim Klasra. Premium 3D football with authentic clubs, manual switching, smart AI, replays, updates center, and full offline play.',
+          theme_color: '#050811',
+          background_color: '#050811',
           display: 'standalone',
           orientation: 'landscape',
           scope: '/ik-fc/',

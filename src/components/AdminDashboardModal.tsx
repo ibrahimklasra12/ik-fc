@@ -73,10 +73,22 @@ interface AssistantMessage {
 
 interface AdminDashboardModalProps {
   isOpen: boolean;
+  initialTab?: AdminTab;
   onClose: () => void;
 }
 
 type AdminTab = 'overview' | 'players' | 'events' | 'assistant';
+
+const ASSISTANT_HISTORY_KEY = 'ikfc27_admin_assistant_history_v1';
+
+function createWelcomeMessage(): AssistantMessage {
+  return {
+    id: 'welcome',
+    role: 'assistant',
+    text: 'IK FC 27 Admin Assistant is ready. Ask about live players, match activity, club popularity, Ronaldo vs Messi stats, FPS health, updates, or troubleshooting.',
+    ts: formatPktTime(Date.now()),
+  };
+}
 
 const QUICK_PROMPTS = [
   'Give me a full summary',
@@ -123,8 +135,12 @@ function formatClubLabel(clubId: string): string {
     .replace(/\b\w/g, (ch) => ch.toUpperCase());
 }
 
-export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({ isOpen, onClose }) => {
-  const [tab, setTab] = useState<AdminTab>('overview');
+export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
+  isOpen,
+  initialTab = 'overview',
+  onClose,
+}) => {
+  const [tab, setTab] = useState<AdminTab>(initialTab);
   const [overview, setOverview] = useState<TrackerOverview | null>(null);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -136,15 +152,44 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({ isOpen
   const [assistantInput, setAssistantInput] = useState('');
   const [assistantBusy, setAssistantBusy] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
-  const [messages, setMessages] = useState<AssistantMessage[]>([
-    {
-      id: 'welcome',
-      role: 'assistant',
-      text: 'Global Admin Assistant is online. Ask about live players, match activity, club popularity, Ronaldo vs Messi stats, FPS performance health, or runtime errors.',
-      ts: formatPktTime(Date.now()),
-    },
-  ]);
+  const [messages, setMessages] = useState<AssistantMessage[]>(() => {
+    try {
+      const raw = localStorage.getItem(ASSISTANT_HISTORY_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as AssistantMessage[];
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return [createWelcomeMessage()];
+  });
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      setTab(initialTab);
+    }
+  }, [isOpen, initialTab]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(ASSISTANT_HISTORY_KEY, JSON.stringify(messages.slice(-40)));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [messages]);
+
+  const handleClearChat = () => {
+    soundFx.playClick();
+    const fresh = [createWelcomeMessage()];
+    setMessages(fresh);
+    try {
+      localStorage.setItem(ASSISTANT_HISTORY_KEY, JSON.stringify(fresh));
+    } catch {
+      // Ignore
+    }
+  };
 
   const fetchOverview = useCallback(async (silent = false) => {
     const token = getAdminToken();
@@ -760,17 +805,26 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({ isOpen
                 </div>
               ) : (
                 <div className="flex flex-col h-[58dvh] gap-3">
-                  <div className="flex flex-wrap gap-1.5">
-                    {QUICK_PROMPTS.map((q) => (
-                      <button
-                        key={q}
-                        type="button"
-                        onClick={() => void askAssistant(q)}
-                        className="px-2.5 py-1.5 rounded border border-electric-blue/40 bg-electric-blue/10 hover:bg-electric-blue/20 text-[11px] font-label text-electric-blue cursor-pointer"
-                      >
-                        {q}
-                      </button>
-                    ))}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap gap-1.5">
+                      {QUICK_PROMPTS.map((q) => (
+                        <button
+                          key={q}
+                          type="button"
+                          onClick={() => void askAssistant(q)}
+                          className="px-2.5 py-1.5 rounded border border-electric-blue/40 bg-electric-blue/10 hover:bg-electric-blue/20 text-[11px] font-label text-electric-blue cursor-pointer"
+                        >
+                          {q}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleClearChat}
+                      className="px-2.5 py-1.5 rounded border border-white/15 bg-[#0d1426] hover:border-rose-400/60 hover:text-rose-300 text-[11px] font-label uppercase text-metallic-silver cursor-pointer shrink-0"
+                    >
+                      Clear Chat
+                    </button>
                   </div>
 
                   <div className="flex-1 overflow-y-auto rounded-lg border border-dark-outline-variant bg-[#050a14] p-4 flex flex-col gap-3">

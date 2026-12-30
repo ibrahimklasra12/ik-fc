@@ -19,12 +19,14 @@ interface AdminSessionContextValue {
   isAdminLoggedIn: boolean;
   canUseAdmin: boolean;
   logoutAdmin: () => void;
+  markAdminLoggedIn: () => void;
 }
 
 const AdminSessionContext = createContext<AdminSessionContextValue>({
   isAdminLoggedIn: false,
   canUseAdmin: false,
   logoutAdmin: () => {},
+  markAdminLoggedIn: () => {},
 });
 
 export function useAdminSession() {
@@ -198,8 +200,9 @@ export function LaunchGate({ children }: LaunchGateProps) {
       isAdminLoggedIn: canUseAdmin && isAdminLoggedIn,
       canUseAdmin,
       logoutAdmin: handleAdminLogout,
+      markAdminLoggedIn: handleAdminUnlock,
     }),
-    [canUseAdmin, isAdminLoggedIn, handleAdminLogout]
+    [canUseAdmin, isAdminLoggedIn, handleAdminLogout, handleAdminUnlock]
   );
 
   return (

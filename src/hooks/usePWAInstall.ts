@@ -106,7 +106,7 @@ export function usePWAInstall() {
         if (res.verified) {
           setOfflineState('ready');
           setDownloadProgress(100);
-          setCurrentFileLabel('Your Game Is Ready! You Can Now Play Offline');
+          setCurrentFileLabel('Your game is downloaded. You can now play it offline.');
         }
       })
       .catch(() => {});
@@ -196,7 +196,7 @@ export function usePWAInstall() {
     if (finalSnap.verified) {
       setOfflineState('ready');
       setDownloadProgress(100);
-      setCurrentFileLabel('Your Game Is Ready! You Can Now Play Offline');
+      setCurrentFileLabel('Your game is downloaded. You can now play it offline.');
     } else {
       setOfflineState('error');
     }
@@ -213,7 +213,7 @@ export function usePWAInstall() {
     if (!('serviceWorker' in navigator)) {
       setUpdateState('up_to_date');
       setUpdateProgress(100);
-      setUpdateMessage('YOUR GAME IS UP TO DATE.');
+      setUpdateMessage('Your game is up to date!');
       return;
     }
 
@@ -230,7 +230,7 @@ export function usePWAInstall() {
       if (!reg) {
         setUpdateState('up_to_date');
         setUpdateProgress(100);
-        setUpdateMessage('YOUR GAME IS UP TO DATE.');
+        setUpdateMessage('Your game is up to date!');
         return;
       }
 
@@ -262,7 +262,7 @@ export function usePWAInstall() {
       } else {
         setUpdateState('up_to_date');
         setUpdateProgress(100);
-        setUpdateMessage('YOUR GAME IS UP TO DATE.');
+        setUpdateMessage('Your game is up to date!');
       }
     } catch {
       setUpdateState('error');

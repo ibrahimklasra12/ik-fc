@@ -141,6 +141,7 @@ export function buildOfflineAssetList(): OfflineManifestItem[] {
       core: false,
     },
     { url: `${base}assets/aistudio/IMG_E5344_fbdc751b.JPG`, label: 'Creator Profile Photo', core: false },
+    { url: `${base}src/assets/images/new_year_stadium_launch_1798557334654.jpg`, label: 'New Year Stadium Art', core: false },
     { url: `${base}pwa-192x192.png`, label: 'App Icon (192px)', core: false },
     { url: `${base}pwa-512x512.png`, label: 'App Icon (512px)', core: false },
     { url: `${base}pwa-maskable-512x512.png`, label: 'Adaptive App Icon', core: false },
@@ -396,6 +397,15 @@ export async function downloadAndVerifyOfflinePack(
   const updatedStorage = await getStorageEstimate();
   const verified = !storageInsufficient && coreVerified >= totalCore;
 
+  // Ask browser for persistent storage so mobile OS won't evict verified offline game files
+  if (verified && typeof navigator !== 'undefined' && navigator.storage?.persist) {
+    try {
+      await navigator.storage.persist();
+    } catch {
+      // Optional browser capability
+    }
+  }
+
   const finalSnapshot: OfflineDownloadSnapshot = {
     completedFiles,
     totalFiles,
@@ -404,7 +414,7 @@ export async function downloadAndVerifyOfflinePack(
     currentFile: storageInsufficient
       ? 'Not enough storage space. Free up space and retry.'
       : verified
-      ? 'Your Game Is Ready! You Can Now Play Offline'
+      ? 'Your game is downloaded. You can now play it offline.'
       : 'Download paused. Tap Retry to resume remaining files.',
     storageInsufficient,
     storageInfo: updatedStorage ?? storageInfo,

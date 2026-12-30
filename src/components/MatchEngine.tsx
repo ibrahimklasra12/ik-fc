@@ -4988,7 +4988,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
                   OFFICIAL MATCHDAY PRESENTATION
                 </span>
                 <h1 className="mt-1 font-display font-black italic uppercase tracking-tight leading-[0.94] text-[clamp(2.8rem,8.5vw,5.4rem)] text-transparent bg-clip-text bg-gradient-to-b from-white via-amber-100 to-amber-400 drop-shadow-[0_6px_28px_rgba(251,191,36,0.45)]">
-                  IK FC 2026
+                  IKFC 27
                 </h1>
                 <div className="my-2.5 w-36 h-[2px] bg-gradient-to-r from-transparent via-amber-300 to-transparent" />
                 <p className="font-display text-sm sm:text-xl font-extrabold uppercase tracking-[0.26em] text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.9)]">
@@ -5057,7 +5057,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
             {/* Fast 4-Chapter Progress + Skip Controls */}
             <div className="w-full max-w-2xl flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
-                {['Stadium', 'Superstars', 'IK FC 2026', 'Kickoff'].map((lbl, i) => (
+                {['Stadium', 'Superstars', 'IKFC 27', 'Kickoff'].map((lbl, i) => (
                   <span
                     key={lbl}
                     className={`px-2.5 py-1 rounded text-[10px] font-label uppercase tracking-wider border ${

@@ -1,4 +1,5 @@
 import React from 'react';
+import { IKFC27Logo } from './IKFC27Logo';
 import { CLUBS } from '../data/gameData';
 import { OfflinePackState, UpdateCheckState } from '../hooks/usePWAInstall';
 import { ClubId, GameSettings, ScreenId } from '../types/game';
@@ -53,46 +54,20 @@ export const TopBroadcastHeader: React.FC<TopBroadcastHeaderProps> = ({
       : CLUBS[fallbackOpp];
 
   return (
-    <header className="relative z-20 w-full px-4 sm:px-page-margin pt-gutter-md sm:pt-gutter-lg pb-gutter-md flex flex-col gap-2 border-b border-dark-outline-variant/60 bg-dark-surface-container-lowest/92">
+    <header className="relative z-20 w-full px-4 sm:px-page-margin pt-gutter-sm sm:pt-gutter-md pb-gutter-sm sm:pb-gutter-md flex flex-col gap-2 border-b border-white/10 bg-[#050811]/90">
       <div className="w-full flex flex-wrap items-center justify-between gap-gutter-md">
         {/* Brand Crest & Franchise Title */}
-        <div className="flex items-center gap-gutter-md">
-          <button
-            type="button"
-            onClick={() => {
-              soundFx.playClick();
-              onNavigate('MAIN_MENU');
-            }}
-            aria-label="Return to Main Menu"
-            className="w-12 h-12 rounded-md bg-dark-surface-container-high border border-electric-blue/60 flex items-center justify-center shrink-0 hover:border-electric-blue transition-colors focus-visible:outline-2 focus-visible:outline-electric-blue cursor-pointer"
-          >
-            <svg viewBox="0 0 40 40" className="w-8 h-8" aria-hidden="true">
-              <polygon points="20,2 36,10 32,30 20,38 8,30 4,10" fill="#080E1D" stroke="#B9C8DE" strokeWidth="2" />
-              <polygon points="20,6 31,12 28,27 20,33 12,27 9,12" fill="none" stroke="#00A3FF" strokeWidth="1.5" />
-              <path
-                d="M15 14 L15 26 M20 14 L20 26 M20 20 L26 14 M20 20 L26 26"
-                stroke="#DDE2F8"
-                strokeWidth="2.4"
-                strokeLinecap="square"
-                fill="none"
-              />
-            </svg>
-          </button>
-
-          <div className="flex flex-col">
-            <div className="flex items-center gap-gutter-sm flex-wrap">
-              <h1 className="font-display text-2xl sm:text-headline-lg text-dark-on-surface uppercase italic tracking-tight">
-                IKFC 2027
-              </h1>
-              <span className="inline-flex items-center shrink-0 px-gutter-sm py-gutter-xs rounded-sm bg-electric-blue/15 border border-electric-blue/60 text-electric-blue font-label uppercase tracking-wider whitespace-nowrap">
-                <span className="text-label-sm">EDITION 2027</span>
-              </span>
-            </div>
-            <p className="font-label text-label-sm text-dark-on-surface-variant uppercase tracking-widest">
-              OWNER: IBRAHIM KLASRA • VERSION 1.0 • LAUNCH: 1 JAN 2027
-            </p>
-          </div>
-        </div>
+        <button
+          type="button"
+          onClick={() => {
+            soundFx.playClick();
+            onNavigate('MAIN_MENU');
+          }}
+          aria-label="Return to IK FC 27 Main Menu"
+          className="flex items-center text-left rounded-lg focus-visible:outline-2 focus-visible:outline-[#FBBF24] cursor-pointer"
+        >
+          <IKFC27Logo size="sm" />
+        </button>
 
         {/* Center Matchup & Control Mode Telemetry */}
         <div className="hidden xl:flex items-center gap-gutter-md bg-dark-surface-container border border-dark-outline-variant rounded-md px-gutter-md py-gutter-sm">

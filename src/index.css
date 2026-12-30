@@ -78,16 +78,27 @@
     padding: 0;
     width: 100%;
     min-height: 100dvh;
-    background-color: #080e1d;
+    background-color: #050811;
     color: #dde2f8;
     overflow-x: hidden;
-    overscroll-behavior: none;
+    overflow-y: auto;
+    overscroll-behavior-y: auto;
+    -webkit-overflow-scrolling: touch;
     -webkit-tap-highlight-color: transparent;
   }
 
   html,
   body {
-    touch-action: manipulation;
+    touch-action: pan-y pan-x;
+    scroll-behavior: smooth;
+  }
+
+  .scroll-surface {
+    overflow-y: auto;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-y pan-x;
+    overscroll-behavior-y: contain;
   }
 
   canvas {

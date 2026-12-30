@@ -1,5 +1,7 @@
 export type ScreenId =
   | 'MAIN_MENU'
+  | 'GAME_MODES'
+  | 'UPDATES'
   | 'TEAM_SELECTION'
   | 'PLAYER_SELECTION'
   | 'STADIUM_SELECTION'

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AdminDashboardModal } from './components/AdminDashboardModal';
 import { CareerMode } from './components/CareerMode';
+import { GameModeSelection } from './components/GameModeSelection';
 import { LandscapeGuardOverlay } from './components/LandscapeGuardOverlay';
 import { LaunchGate, useAdminSession } from './components/LaunchGate';
 import { MainMenu } from './components/MainMenu';
@@ -10,6 +11,8 @@ import { SettingsScreen } from './components/SettingsScreen';
 import { StadiumSelection } from './components/StadiumSelection';
 import { TeamSelection } from './components/TeamSelection';
 import { TopBroadcastHeader } from './components/TopBroadcastHeader';
+import { UpdatesCenter } from './components/UpdatesCenter';
+import { verifyAdminCode } from './utils/launchGate';
 import {
   CLUBS,
   createNewCareerSeason,
@@ -64,7 +67,7 @@ function IKFCGameApp() {
   const [bgImgErr, setBgImgErr] = useState(false);
 
   const isOnline = useOnlineStatus();
-  const { isAdminLoggedIn, canUseAdmin, logoutAdmin } = useAdminSession();
+  const { isAdminLoggedIn, canUseAdmin, logoutAdmin, markAdminLoggedIn } = useAdminSession();
   const { needsRotatePrompt, tryLockLandscape } = useLandscapeOrientation();
   const {
     canPromptInstall,
@@ -90,6 +93,13 @@ function IKFCGameApp() {
   } = usePWAInstall();
 
   const [adminPanelOpen, setAdminPanelOpen] = useState(false);
+  const [adminInitialTab, setAdminInitialTab] = useState<'overview' | 'assistant'>('overview');
+  const [adminAuthOpen, setAdminAuthOpen] = useState(false);
+  const [adminAuthPwd, setAdminAuthPwd] = useState('');
+  const [adminAuthErr, setAdminAuthErr] = useState<string | null>(null);
+  const [adminAuthBusy, setAdminAuthBusy] = useState(false);
+  const [openAssistantAfterAuth, setOpenAssistantAfterAuth] = useState(false);
+  const [showPostLaunchNotice, setShowPostLaunchNotice] = useState(false);
 
   const [settings, setSettings] = useState<GameSettings>(() => {
     const loaded = loadStored(SETTINGS_STORAGE_KEY, DEFAULT_SETTINGS);
@@ -328,8 +338,51 @@ function IKFCGameApp() {
       activeCareerOpponentName: undefined,
       activeCareerOpponentShort: undefined,
     });
-    setScreen(wasCareer ? 'CAREER' : 'MAIN_MENU');
+    setScreen(wasCareer ? 'CAREER' : 'GAME_MODES');
   }, [handleUpdateSelection]);
+
+  const handleOpenAdminAssistant = useCallback(() => {
+    if (canUseAdmin && isAdminLoggedIn) {
+      setAdminInitialTab('assistant');
+      setAdminPanelOpen(true);
+      return;
+    }
+    if (canUseAdmin) {
+      setOpenAssistantAfterAuth(true);
+      setAdminAuthErr(null);
+      setAdminAuthOpen(true);
+      return;
+    }
+    setShowPostLaunchNotice(true);
+  }, [canUseAdmin, isAdminLoggedIn]);
+
+  const handleOpenAdminAuth = useCallback(() => {
+    if (!canUseAdmin) return;
+    setOpenAssistantAfterAuth(false);
+    setAdminAuthErr(null);
+    setAdminAuthOpen(true);
+  }, [canUseAdmin]);
+
+  const handleAdminAuthSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!adminAuthPwd.trim() || adminAuthBusy) return;
+    setAdminAuthBusy(true);
+    setAdminAuthErr(null);
+    const res = await verifyAdminCode(adminAuthPwd.trim());
+    setAdminAuthBusy(false);
+    if (!res.ok) {
+      setAdminAuthErr(res.error || 'Invalid administrator password.');
+      return;
+    }
+    setAdminAuthPwd('');
+    setAdminAuthOpen(false);
+    markAdminLoggedIn();
+    if (openAssistantAfterAuth) {
+      setOpenAssistantAfterAuth(false);
+      setAdminInitialTab('assistant');
+      setAdminPanelOpen(true);
+    }
+  };
 
   if (screen === 'MATCH') {
     return (
@@ -387,18 +440,50 @@ function IKFCGameApp() {
         onToggleSound={handleToggleSound}
         showAdminLogout={canUseAdmin && isAdminLoggedIn}
         onAdminLogout={logoutAdmin}
-        onOpenAdminPanel={() => setAdminPanelOpen(true)}
+        onOpenAdminPanel={() => {
+          setAdminInitialTab('overview');
+          setAdminPanelOpen(true);
+        }}
       />
 
       {screen === 'MAIN_MENU' && (
         <MainMenu
           selection={selection}
-          settings={settings}
-          career={career}
           isOnline={isOnline}
           canPromptInstall={canPromptInstall}
           isInstalled={isInstalled}
           isIOS={isIOS}
+          offlineState={offlineState}
+          updateState={updateState}
+          canUseAdmin={canUseAdmin}
+          isAdminLoggedIn={isAdminLoggedIn}
+          onPromptInstall={promptInstall}
+          onSelectSuperstar={handleSelectSuperstar}
+          onNavigate={setScreen}
+          onOpenAdminAssistant={handleOpenAdminAssistant}
+          onOpenAdminAuth={handleOpenAdminAuth}
+          onAdminLogout={logoutAdmin}
+        />
+      )}
+
+      {screen === 'GAME_MODES' && (
+        <GameModeSelection
+          selection={selection}
+          career={career}
+          onUpdateSelection={handleUpdateSelection}
+          onNavigate={setScreen}
+          onStartMatch={handleStartMatch}
+          onBack={() => setScreen('MAIN_MENU')}
+        />
+      )}
+
+      {screen === 'UPDATES' && (
+        <UpdatesCenter
+          isOnline={isOnline}
+          isInstalled={isInstalled}
+          updateState={updateState}
+          updateProgress={updateProgress}
+          updateMessage={updateMessage}
           offlineState={offlineState}
           downloadProgress={downloadProgress}
           completedFiles={completedFiles}
@@ -408,13 +493,10 @@ function IKFCGameApp() {
           storageInsufficient={storageInsufficient}
           storageInfo={storageInfo}
           estimatedPackBytes={estimatedPackBytes}
-          onPromptInstall={promptInstall}
+          onCheckUpdates={checkForUpdates}
+          onApplyUpdate={applyUpdate}
           onDownloadOfflineGame={downloadOfflineGame}
-          onSelectSuperstar={handleSelectSuperstar}
-          onSelectClub={handleSelectClub}
-          onUpdateSelection={handleUpdateSelection}
-          onNavigate={setScreen}
-          onStartMatch={handleStartMatch}
+          onBack={() => setScreen('MAIN_MENU')}
         />
       )}
 
@@ -527,8 +609,92 @@ function IKFCGameApp() {
       {canUseAdmin && isAdminLoggedIn && (
         <AdminDashboardModal
           isOpen={adminPanelOpen}
+          initialTab={adminInitialTab}
           onClose={() => setAdminPanelOpen(false)}
         />
+      )}
+
+      {canUseAdmin && !isAdminLoggedIn && adminAuthOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Admin Login"
+          onClick={() => setAdminAuthOpen(false)}
+        >
+          <form
+            onSubmit={handleAdminAuthSubmit}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-xl border border-[#FBBF24]/50 bg-[#0A101E] p-6 shadow-2xl flex flex-col gap-4"
+          >
+            <div>
+              <h3 className="font-display text-2xl font-black italic uppercase text-white">
+                Admin Login
+              </h3>
+              <p className="mt-1 font-body text-xs text-[#94A3B8]">
+                {openAssistantAfterAuth
+                  ? 'Sign in to access the IK FC 27 Admin Assistant and live tracker.'
+                  : 'Owner login available until 31 December 2026 (PKT).'}
+              </p>
+            </div>
+            <input
+              type="password"
+              value={adminAuthPwd}
+              onChange={(e) => setAdminAuthPwd(e.target.value)}
+              placeholder="Enter admin password"
+              autoFocus
+              className="w-full min-h-[44px] rounded-lg border border-white/20 bg-[#050811] px-3.5 py-2.5 text-sm text-white focus:border-[#FBBF24] focus:outline-none"
+            />
+            {adminAuthErr && (
+              <p className="text-xs text-rose-400">{adminAuthErr}</p>
+            )}
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setAdminAuthOpen(false)}
+                className="min-h-[44px] px-4 py-2 rounded-lg border border-white/15 text-[#CBD5E1] hover:text-white font-label text-xs uppercase cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={adminAuthBusy || !adminAuthPwd.trim()}
+                className="min-h-[44px] px-5 py-2 rounded-lg bg-[#FBBF24] disabled:opacity-50 text-[#050811] font-display text-xs font-black italic uppercase cursor-pointer"
+              >
+                {adminAuthBusy ? 'Checking...' : 'Sign In'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {showPostLaunchNotice && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Admin Assistant Notice"
+          onClick={() => setShowPostLaunchNotice(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-xl border border-white/20 bg-[#0A101E] p-6 shadow-2xl flex flex-col gap-4"
+          >
+            <h3 className="font-display text-xl font-black italic uppercase text-white">
+              Admin Tools Closed
+            </h3>
+            <p className="font-body text-sm text-[#CBD5E1]">
+              Starting 1 January 2027 (PKT), the Admin Login and Assistant panel are disabled for normal players. Full offline and online football gameplay remains available anytime.
+            </p>
+            <button
+              type="button"
+              onClick={() => setShowPostLaunchNotice(false)}
+              className="self-end min-h-[44px] px-5 py-2 rounded-lg bg-[#FBBF24] text-[#050811] font-display text-xs font-black italic uppercase cursor-pointer"
+            >
+              OK
+            </button>
+          </div>
+        </div>
       )}
     </div>
   );
