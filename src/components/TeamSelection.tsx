@@ -179,7 +179,7 @@ export const TeamSelection: React.FC<TeamSelectionProps> = ({
             Choose Your Club
           </h2>
 
-          <div className="grid grid-cols-2 gap-2 max-h-[270px] overflow-y-auto pr-1">
+          <div className="grid grid-cols-2 gap-2 max-h-[270px] inner-scroll-y pr-1">
             {CLUB_ORDER.map((clubId) => {
               const club = CLUBS[clubId];
               const isSelected = selection.userClub === clubId;

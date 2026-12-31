@@ -315,7 +315,7 @@ export const CareerMode: React.FC<CareerModeProps> = ({
           </div>
 
           {/* Right: Full Season Schedule */}
-          <div className="lg:col-span-7 rounded-xl bg-dark-surface-container/95 border border-dark-outline-variant p-4 sm:p-5 flex flex-col gap-3 max-h-[540px] overflow-y-auto">
+          <div className="lg:col-span-7 rounded-xl bg-dark-surface-container/95 border border-dark-outline-variant p-4 sm:p-5 flex flex-col gap-3 max-h-[540px] inner-scroll-y">
             <h3 className="font-headline text-lg text-white uppercase">Season {career.seasonNumber} Fixtures</h3>
             <div className="flex flex-col gap-3">
               {rounds.map((roundNum) => {
@@ -356,7 +356,7 @@ export const CareerMode: React.FC<CareerModeProps> = ({
       )}
 
       {activeTab === 'TABLE' && (
-        <section className="rounded-xl bg-dark-surface-container/95 border border-dark-outline-variant p-4 sm:p-5 overflow-x-auto">
+        <section className="rounded-xl bg-dark-surface-container/95 border border-dark-outline-variant p-4 sm:p-5 inner-scroll-x">
           <table className="w-full text-left border-collapse min-w-[540px]">
             <thead>
               <tr className="border-b border-dark-outline-variant text-[11px] font-label text-metallic-silver uppercase">

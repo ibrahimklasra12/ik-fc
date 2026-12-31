@@ -1861,8 +1861,8 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
     const camera = new THREE.PerspectiveCamera(
       34.2,
       Math.max(container.clientWidth, 320) / Math.max(container.clientHeight, 240),
-      0.85,
-      420
+      0.25,
+      360
     );
     camera.position.set(-4.5, 4.2, 11.5);
     _camCurrentLook.set(-1.5, 1.15, 0);
@@ -1953,42 +1953,68 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
     let refRig: PlayerRig | null = null;
     let cachedAssets: Awaited<ReturnType<typeof loadPlayerAssets>> | null = null;
 
-    loadPlayerAssets()
-      .then((assets) => {
-        if (disposed) return;
-        cachedAssets = assets;
-        for (const p of simRef.current.players) {
-          const clubId = p.team === 'user' ? selection.userClub : aiClubId;
-          const kitVariant = p.team === 'user' ? selection.homeKit : selection.awayKit ?? 'home';
-          const rig = createFootballerRig(
-            {
-              playerId: p.profileId,
-              shortName: p.shortName,
-              number: p.number,
-              clubId,
-              kitVariant,
-              isGk: p.role === 'GK',
-              isCaptain: p.team === 'user' && p.profileId === selection.captainId,
-            },
-            assets,
-            maxAnisotropy
-          );
-          rig.root.position.set(p.x, 0, p.z);
-          rig.root.rotation.y = p.yaw;
-          scene.add(rig.root);
-          playerRigMap.set(p.id, rig);
-        }
+    const mountPlayerRigs = (assets: Awaited<ReturnType<typeof loadPlayerAssets>>) => {
+      if (disposed) return;
+      cachedAssets = assets;
+      for (const p of simRef.current.players) {
+        if (playerRigMap.has(p.id)) continue;
+        const clubId = p.team === 'user' ? selection.userClub : aiClubId;
+        const kitVariant = p.team === 'user' ? selection.homeKit : selection.awayKit ?? 'home';
+        const rig = createFootballerRig(
+          {
+            playerId: p.profileId,
+            shortName: p.shortName,
+            number: p.number,
+            clubId,
+            kitVariant,
+            isGk: p.role === 'GK',
+            isCaptain: p.team === 'user' && p.profileId === selection.captainId,
+          },
+          assets,
+          maxAnisotropy
+        );
+        const safeX = Number.isFinite(p.x) ? p.x : 0;
+        const safeZ = Number.isFinite(p.z) ? p.z : 0;
+        const safeYaw = Number.isFinite(p.yaw) ? p.yaw : 0;
+        rig.root.position.set(safeX, 0, safeZ);
+        rig.root.rotation.y = safeYaw;
+        rig.root.visible = !p.sentOff;
+        rig.modelGroup.visible = true;
+        scene.add(rig.root);
+        playerRigMap.set(p.id, rig);
+      }
 
+      if (!refRig) {
         refRig = createRefereeRig(assets, maxAnisotropy);
-        refRig.root.position.set(simRef.current.referee.x, 0, simRef.current.referee.z);
+        refRig.root.position.set(
+          Number.isFinite(simRef.current.referee.x) ? simRef.current.referee.x : 0,
+          0,
+          Number.isFinite(simRef.current.referee.z) ? simRef.current.referee.z : 0
+        );
+        refRig.modelGroup.visible = true;
         scene.add(refRig.root);
+      }
 
-        if (!isSoftwareGl) {
-          renderer.compile(scene, camera);
-        }
-      })
-      .catch((err) => {
-        console.error('Failed to load 3D player GLB assets:', err);
+      // Skip blocking full-scene compile on mobile GPUs to prevent match-start freeze
+      const isMobileUa = typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+      if (!isSoftwareGl && !isMobileUa) {
+        renderer.compile(scene, camera);
+      }
+    };
+
+    loadPlayerAssets()
+      .then(mountPlayerRigs)
+      .catch(() => {
+        if (disposed) return;
+        // Automatic single retry if flaky mobile network or cache warming interrupted initial load
+        window.setTimeout(() => {
+          if (disposed) return;
+          loadPlayerAssets()
+            .then(mountPlayerRigs)
+            .catch((err) => {
+              console.error('Failed to load 3D player GLB assets:', err);
+            });
+        }, 600);
       });
 
     const handleContextLost = (e: Event) => {
@@ -4228,8 +4254,12 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
           }
         }
 
-        rig.root.position.set(px, 0, pz);
-        rig.root.rotation.y = pyaw;
+        const safePx = Number.isFinite(px) ? px : Number.isFinite(p.x) ? p.x : 0;
+        const safePz = Number.isFinite(pz) ? pz : Number.isFinite(p.z) ? p.z : 0;
+        const safePyaw = Number.isFinite(pyaw) ? pyaw : 0;
+        rig.modelGroup.visible = true;
+        rig.root.position.set(safePx, 0, safePz);
+        rig.root.rotation.y = safePyaw;
 
         const celebPlan = sim.phase === 'GOAL_CELEBRATION' ? sim.goalCelebrationPlan : null;
         const part = celebPlan ? celebPlan.participants.find((cp) => cp.playerId === p.id) : null;
@@ -4386,13 +4416,13 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
         let refYaw = sim.referee.yaw;
         let refSpeed = Math.hypot(sim.referee.vx, sim.referee.vz);
         if (sim.phase === 'INTRO') {
-          if (elapsedIntro < 9.0) {
+          if (elapsedIntro < 8.6) {
             refRig.root.visible = false;
           } else {
             refRig.root.visible = true;
             if (elapsedIntro < 13.5) {
               // Leading both teams out of the North Tunnel
-              const walkProg = clamp((elapsedIntro - 9.15) / 4.2, 0, 1);
+              const walkProg = clamp((elapsedIntro - 8.6) / 4.2, 0, 1);
               refX = 0;
               refZ = -37 + walkProg * 26;
               refYaw = 0;
@@ -4417,8 +4447,9 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
         } else {
           refRig.root.visible = true;
         }
-        refRig.root.position.set(refX, 0, refZ);
-        refRig.root.rotation.y = refYaw;
+        refRig.modelGroup.visible = true;
+        refRig.root.position.set(Number.isFinite(refX) ? refX : 0, 0, Number.isFinite(refZ) ? refZ : 0);
+        refRig.root.rotation.y = Number.isFinite(refYaw) ? refYaw : 0;
         animatePlayerRig(refRig, {
           dt,
           speed: refSpeed,
@@ -4724,6 +4755,11 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
 
     const tick = () => {
       if (disposed) return;
+      if (document.hidden) {
+        lastNow = performance.now();
+        frameId = requestAnimationFrame(tick);
+        return;
+      }
       const now = performance.now();
       const rawDt = Math.max(0, (now - lastNow) * 0.001);
       lastNow = now;
@@ -4731,7 +4767,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
       if (!isSoftwareGl) {
         reportFrameDt(rawDt);
       }
-      if (rawDt > 0 && rawDt < 0.5 && !document.hidden) {
+      if (rawDt > 0 && rawDt < 0.5) {
         fpsSampleTime += rawDt;
         fpsSampleFrames += 1;
         if (fpsSampleTime >= 5.0) {

@@ -477,7 +477,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
         ) : (
           <>
             {/* Navigation Tabs */}
-            <div className="flex items-center gap-1 px-4 sm:px-6 pt-3 border-b border-dark-outline-variant bg-[#0a1020] overflow-x-auto">
+            <div className="flex items-center gap-1 px-4 sm:px-6 pt-3 border-b border-dark-outline-variant bg-[#0a1020] inner-scroll-x">
               {(
                 [
                   { id: 'overview', label: 'Live Overview', icon: 'monitoring' },
@@ -512,7 +512,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
             )}
 
             {/* Main Scrollable Content */}
-            <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+            <div className="flex-1 inner-scroll-y p-4 sm:p-6">
               {loading && !overview ? (
                 <div className="py-16 text-center text-sm text-metallic-silver">Loading live player tracking data...</div>
               ) : tab === 'overview' && overview ? (
@@ -687,7 +687,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                       No players tracked yet — play a match or wait for visitors to connect.
                     </div>
                   ) : (
-                    <div className="overflow-x-auto rounded-lg border border-dark-outline-variant">
+                    <div className="inner-scroll-x rounded-lg border border-dark-outline-variant">
                       <table className="w-full text-left text-xs border-collapse">
                         <thead className="bg-[#0d1426] text-dark-on-surface-variant font-label uppercase text-[10px]">
                           <tr>
@@ -827,7 +827,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                     </button>
                   </div>
 
-                  <div className="flex-1 overflow-y-auto rounded-lg border border-dark-outline-variant bg-[#050a14] p-4 flex flex-col gap-3">
+                  <div className="flex-1 inner-scroll-y rounded-lg border border-dark-outline-variant bg-[#050a14] p-4 flex flex-col gap-3">
                     {messages.map((m) => (
                       <div
                         key={m.id}

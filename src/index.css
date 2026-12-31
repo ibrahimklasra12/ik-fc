@@ -71,8 +71,33 @@
 }
 
 @layer base {
-  html,
-  body,
+  html {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    background-color: #050811;
+    color: #dde2f8;
+    overflow-x: clip;
+    overflow-y: auto;
+    touch-action: pan-y;
+    -webkit-text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    min-height: 100dvh;
+    background-color: #050811;
+    color: #dde2f8;
+    overflow-x: clip;
+    overflow-y: visible;
+    touch-action: pan-y;
+    overscroll-behavior-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
   #root {
     margin: 0;
     padding: 0;
@@ -80,25 +105,26 @@
     min-height: 100dvh;
     background-color: #050811;
     color: #dde2f8;
-    overflow-x: hidden;
-    overflow-y: auto;
-    overscroll-behavior-y: auto;
-    -webkit-overflow-scrolling: touch;
-    -webkit-tap-highlight-color: transparent;
   }
 
-  html,
-  body {
-    touch-action: pan-y pan-x;
-    scroll-behavior: smooth;
-  }
-
+  /* Page-level main wrappers must NOT trap one-finger scrolling inside a nested scroll box */
   .scroll-surface {
+    overflow: visible;
+    touch-action: pan-y;
+  }
+
+  /* Bounded inner lists, modals & tables */
+  .inner-scroll-y {
     overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-y;
+    overscroll-behavior-y: contain;
+  }
+
+  .inner-scroll-x {
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
-    touch-action: pan-y pan-x;
-    overscroll-behavior-y: contain;
+    touch-action: pan-x pan-y;
   }
 
   canvas {

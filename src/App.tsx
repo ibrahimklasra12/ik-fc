@@ -405,7 +405,7 @@ function IKFCGameApp() {
   }
 
   return (
-    <div className="relative min-h-[100dvh] w-full overflow-x-hidden bg-dark-surface flex flex-col justify-between pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
+    <div className="relative min-h-[100dvh] w-full max-w-full overflow-x-clip bg-dark-surface flex flex-col justify-between pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
       {/* Animated Football Stadium Backdrop + Broadcast Lighting Atmosphere */}
       <div className="fixed inset-0 z-0 pointer-events-none overflow-hidden">
         {!bgImgErr ? (

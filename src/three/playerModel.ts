@@ -2015,6 +2015,7 @@ function buildHairCardLayer(
       m.position.set(c.p[0], c.p[1], c.p[2]);
       m.rotation.set(c.r[0], c.r[1], c.r[2]);
       m.castShadow = false;
+      m.frustumCulled = false;
       parentBone.add(m);
     });
   } else if (style === 'messi_swept') {
@@ -2034,6 +2035,7 @@ function buildHairCardLayer(
       m.position.set(c.p[0], c.p[1], c.p[2]);
       m.rotation.set(c.r[0], c.r[1], c.r[2]);
       m.castShadow = false;
+      m.frustumCulled = false;
       parentBone.add(m);
     });
   } else if (style === 'curly_mane' || style === 'headband_long') {
@@ -2049,6 +2051,7 @@ function buildHairCardLayer(
       m.position.set(c.p[0], c.p[1], c.p[2]);
       m.rotation.set(c.r[0], c.r[1], c.r[2]);
       m.castShadow = false;
+      m.frustumCulled = false;
       parentBone.add(m);
     });
 
@@ -2059,10 +2062,13 @@ function buildHairCardLayer(
       const headband = new THREE.Mesh(bandGeo, bandMat);
       headband.rotation.x = Math.PI / 2 - 0.18;
       headband.position.set(0, 16.5, 0.8);
+      headband.frustumCulled = false;
       parentBone.add(headband);
     }
   }
 }
+
+const sharedKitMatCache = new Map<string, THREE.MeshStandardMaterial>();
 
 export function createFootballerRig(
   app: PlayerAppearance,
@@ -2126,30 +2132,33 @@ export function createFootballerRig(
 
   const bodyTex = createBodySkinTexture(assets, trait, app.playerId, maxAnisotropy);
   const shirtTex = createKitShirtTexture(assets, app, maxAnisotropy);
-  const shortsTex = createTintedFabricTexture(
-    assets.shortsBaseImg,
-    shortsHex,
-    app.playerId === 'referee' ? null : accentHex,
-    'shorts',
-    maxAnisotropy,
-    isStar
-  );
-  const socksTex = createTintedFabricTexture(
-    assets.socksBaseImg,
-    socksHex,
-    app.playerId === 'referee' ? null : accentHex,
-    'socks',
-    maxAnisotropy,
-    isStar
-  );
-  const shoesTex = createTintedFabricTexture(
-    assets.shoesBaseImg,
-    bootHex,
-    bootAccent,
-    'shoes',
-    maxAnisotropy,
-    isStar
-  );
+
+  // Cache identical shorts/socks/shoes textures & materials across non-star teammates
+  // to cut match-start freeze & mobile VRAM usage dramatically without sacrificing quality.
+  const getSharedKitMat = (
+    part: 'shorts' | 'socks' | 'shoes',
+    baseImg: HTMLImageElement | null,
+    baseHex: string,
+    trimHex: string | null,
+    roughness: number,
+    metalness: number,
+    normScale: number
+  ): THREE.MeshStandardMaterial => {
+    const key = `${part}|${baseHex}|${trimHex ?? 'none'}`;
+    let cached = sharedKitMatCache.get(key);
+    if (!cached) {
+      const tex = createTintedFabricTexture(baseImg, baseHex, trimHex, part, maxAnisotropy, false);
+      cached = new THREE.MeshStandardMaterial({
+        map: tex,
+        normalMap: part === 'shoes' ? undefined : fabricNormalTex,
+        normalScale: part === 'shoes' ? undefined : new THREE.Vector2(normScale, normScale),
+        roughness,
+        metalness,
+      });
+      sharedKitMatCache.set(key, cached);
+    }
+    return cached;
+  };
 
   // Keep full MeshPhysicalMaterial sheen & clearcoat on hero superstars (Ronaldo & Messi),
   // and crisp PBR MeshStandardMaterial on teammates/referee to cut fragment shader cost in half.
@@ -2195,35 +2204,81 @@ export function createFootballerRig(
         metalness: 0.04,
         envMapIntensity: 0.78,
       });
-  const shortsMat = new THREE.MeshStandardMaterial({
-    map: shortsTex,
-    normalMap: fabricNormalTex,
-    normalScale: new THREE.Vector2(0.3, 0.3),
-    roughness: 0.74,
-    metalness: 0.03,
-  });
-  const socksMat = new THREE.MeshStandardMaterial({
-    map: socksTex,
-    normalMap: fabricNormalTex,
-    normalScale: new THREE.Vector2(0.26, 0.26),
-    roughness: 0.76,
-    metalness: 0.03,
-  });
-  const shoesMat = isStar
-    ? new THREE.MeshPhysicalMaterial({
-        map: shoesTex,
-        roughness: 0.18,
-        metalness: 0.32,
-        clearcoat: 0.78,
-        clearcoatRoughness: 0.16,
-      })
-    : new THREE.MeshStandardMaterial({
-        map: shoesTex,
-        roughness: 0.22,
-        metalness: 0.28,
-      });
 
-  disposables.push(bodyTex, shirtTex, shortsTex, socksTex, shoesTex, bodyMat, shirtMat, shortsMat, socksMat, shoesMat);
+  let shortsMat: THREE.MeshStandardMaterial;
+  let socksMat: THREE.MeshStandardMaterial;
+  let shoesMat: THREE.MeshStandardMaterial;
+
+  if (isStar) {
+    const shortsTex = createTintedFabricTexture(
+      assets.shortsBaseImg,
+      shortsHex,
+      accentHex,
+      'shorts',
+      maxAnisotropy,
+      true
+    );
+    const socksTex = createTintedFabricTexture(
+      assets.socksBaseImg,
+      socksHex,
+      accentHex,
+      'socks',
+      maxAnisotropy,
+      true
+    );
+    const shoesTex = createTintedFabricTexture(
+      assets.shoesBaseImg,
+      bootHex,
+      bootAccent,
+      'shoes',
+      maxAnisotropy,
+      true
+    );
+    shortsMat = new THREE.MeshStandardMaterial({
+      map: shortsTex,
+      normalMap: fabricNormalTex,
+      normalScale: new THREE.Vector2(0.3, 0.3),
+      roughness: 0.74,
+      metalness: 0.03,
+    });
+    socksMat = new THREE.MeshStandardMaterial({
+      map: socksTex,
+      normalMap: fabricNormalTex,
+      normalScale: new THREE.Vector2(0.26, 0.26),
+      roughness: 0.76,
+      metalness: 0.03,
+    });
+    shoesMat = new THREE.MeshPhysicalMaterial({
+      map: shoesTex,
+      roughness: 0.18,
+      metalness: 0.32,
+      clearcoat: 0.78,
+      clearcoatRoughness: 0.16,
+    });
+    disposables.push(shortsTex, socksTex, shoesTex, shortsMat, socksMat, shoesMat);
+  } else {
+    shortsMat = getSharedKitMat(
+      'shorts',
+      assets.shortsBaseImg,
+      shortsHex,
+      app.playerId === 'referee' ? null : accentHex,
+      0.74,
+      0.03,
+      0.3
+    );
+    socksMat = getSharedKitMat(
+      'socks',
+      assets.socksBaseImg,
+      socksHex,
+      app.playerId === 'referee' ? null : accentHex,
+      0.76,
+      0.03,
+      0.26
+    );
+    shoesMat = getSharedKitMat('shoes', assets.shoesBaseImg, bootHex, bootAccent, 0.22, 0.28, 0);
+  }
+
+  disposables.push(bodyTex, shirtTex, bodyMat, shirtMat);
 
   const bones: PlayerRig['bones'] = {
     hips: null,
@@ -2348,6 +2403,7 @@ export function createFootballerRig(
     disposables.push(bandGeo, bandMat);
     const band = new THREE.Mesh(bandGeo, bandMat);
     band.position.y = 14;
+    band.frustumCulled = false;
     bones.leftArm.add(band);
   }
 
@@ -2370,10 +2426,12 @@ export function createFootballerRig(
       const palm = new THREE.Mesh(gloveGeo, gloveMat);
       palm.scale.set(0.95, 1.38, 0.58);
       palm.position.set(0, 7.5, 0);
+      palm.frustumCulled = false;
       hand.add(palm);
 
       const cuff = new THREE.Mesh(cuffGeo, cuffMat);
       cuff.position.set(0, 1.0, 0);
+      cuff.frustumCulled = false;
       hand.add(cuff);
     });
   }
@@ -2385,10 +2443,12 @@ export function createFootballerRig(
     disposables.push(tapeGeo, tapeMat);
     const leftTape = new THREE.Mesh(tapeGeo, tapeMat);
     leftTape.position.y = 19;
+    leftTape.frustumCulled = false;
     bones.leftForeArm.add(leftTape);
 
     const rightTape = new THREE.Mesh(tapeGeo, tapeMat);
     rightTape.position.y = 19;
+    rightTape.frustumCulled = false;
     bones.rightForeArm.add(rightTape);
   }
 
@@ -2405,6 +2465,7 @@ export function createFootballerRig(
   const contactShadow = new THREE.Mesh(shadowGeo, shadowMat);
   contactShadow.rotation.x = -Math.PI / 2;
   contactShadow.position.y = 0.024;
+  contactShadow.frustumCulled = false;
   root.add(contactShadow);
 
   // Skeletal AnimationMixer + Full GLB Clip Mapping
@@ -2809,11 +2870,12 @@ function transitionLocomotion(rig: PlayerRig, next: LocomotionState, fadeSec = 0
   const prevAction = rig.actions[rig.currentLocomotion];
   const nextAction = rig.actions[next] ?? rig.actions.run ?? rig.actions.idle;
   if (nextAction) {
+    nextAction.enabled = true;
     nextAction.reset();
     nextAction.setEffectiveWeight(1);
     nextAction.play();
-    if (prevAction && prevAction !== nextAction) {
-      prevAction.crossFadeTo(nextAction, fadeSec, true);
+    if (prevAction && prevAction !== nextAction && prevAction.isRunning()) {
+      prevAction.crossFadeTo(nextAction, fadeSec, false);
     }
   }
   rig.currentLocomotion = next;
@@ -2825,15 +2887,15 @@ const _axisZ = new THREE.Vector3(0, 0, 1);
 const _qTmp = new THREE.Quaternion();
 
 function rotateParentSpace(bone: THREE.Bone | null, axis: THREE.Vector3, angle: number) {
-  if (!bone || angle === 0) return;
+  if (!bone || angle === 0 || !Number.isFinite(angle)) return;
   bone.quaternion.premultiply(_qTmp.setFromAxisAngle(axis, angle));
 }
 
 export function animatePlayerRig(rig: PlayerRig, anim: AnimationInput) {
   const isRonaldo = anim.playerId === 'ronaldo';
   const isMessi = anim.playerId === 'messi';
-  const dt = Math.max(0.001, anim.dt);
-  const turnRate = anim.turnRate ?? 0;
+  const dt = Math.min(0.05, Math.max(0.001, Number.isFinite(anim.dt) ? anim.dt : 0.016));
+  const turnRate = Number.isFinite(anim.turnRate) ? (anim.turnRate ?? 0) : 0;
 
   rig.modelGroup.position.set(0, 0, 0);
   rig.modelGroup.rotation.set(0, 0, 0);

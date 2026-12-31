@@ -270,7 +270,7 @@ export const UpdatesCenter: React.FC<UpdatesCenterProps> = ({
             <div className="flex items-center justify-between text-xs font-mono text-[#CBD5E1]">
               <span className="truncate pr-3">
                 {offlineState === 'ready'
-                  ? 'Your game is downloaded. You can now play it offline.'
+                  ? 'Your IK FC 27 game is downloaded successfully. You can now play offline.'
                   : currentFileLabel || 'Tap below to download & verify essential assets.'}
               </span>
               <span className="shrink-0">{downloadProgress}%</span>

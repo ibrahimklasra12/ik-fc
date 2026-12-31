@@ -89,7 +89,7 @@ export const PlayerSelection: React.FC<PlayerSelectionProps> = ({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm overflow-y-auto max-h-[460px] pr-1">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm inner-scroll-y max-h-[460px] pr-1">
           {filteredPlayers.map((player) => {
             const isFocused = player.id === focusedPlayer.id;
             const isCaptain = player.id === selection.captainId;

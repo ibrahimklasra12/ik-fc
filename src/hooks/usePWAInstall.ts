@@ -106,7 +106,7 @@ export function usePWAInstall() {
         if (res.verified) {
           setOfflineState('ready');
           setDownloadProgress(100);
-          setCurrentFileLabel('Your game is downloaded. You can now play it offline.');
+          setCurrentFileLabel('Your IK FC 27 game is downloaded successfully. You can now play offline.');
         }
       })
       .catch(() => {});
@@ -196,7 +196,7 @@ export function usePWAInstall() {
     if (finalSnap.verified) {
       setOfflineState('ready');
       setDownloadProgress(100);
-      setCurrentFileLabel('Your game is downloaded. You can now play it offline.');
+      setCurrentFileLabel('Your IK FC 27 game is downloaded successfully. You can now play offline.');
     } else {
       setOfflineState('error');
     }
