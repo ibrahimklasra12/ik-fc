@@ -716,7 +716,80 @@ function createClothingTexture(
     ctx.fillStyle = grad;
     ctx.fillRect(fx - 90, 0, 180, size);
 
-    if (spec.role === 'manager' || spec.role === 'assistant' || spec.role === 'cam_op' || spec.role === 'photographer') {
+    if (spec.role === 'manager') {
+      // Tailored Executive Manager Suit: crisp white dress shirt V, dark wool lapels, club silk tie & pocket square
+      // Jacket subtle vertical fabric sheen
+      ctx.fillStyle = 'rgba(255,255,255,0.035)';
+      ctx.fillRect(fx - 76, 12, 152, size - 24);
+      // White dress shirt V opening at chest
+      ctx.fillStyle = '#f8fafc';
+      ctx.beginPath();
+      ctx.moveTo(fx - 38, 0);
+      ctx.lineTo(fx + 38, 0);
+      ctx.lineTo(fx, 185);
+      ctx.closePath();
+      ctx.fill();
+      // Silk tie in club accent color
+      ctx.fillStyle = accent;
+      ctx.beginPath();
+      ctx.moveTo(fx - 9, 10);
+      ctx.lineTo(fx + 9, 10);
+      ctx.lineTo(fx + 14, 152);
+      ctx.lineTo(fx, 178);
+      ctx.lineTo(fx - 14, 152);
+      ctx.closePath();
+      ctx.fill();
+      // Tie knot highlight
+      ctx.fillStyle = 'rgba(255,255,255,0.22)';
+      ctx.fillRect(fx - 7, 10, 14, 12);
+      // Dark tailored notched suit lapels
+      ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(fx - 46, 0);
+      ctx.lineTo(fx - 64, 72);
+      ctx.lineTo(fx, 198);
+      ctx.moveTo(fx + 46, 0);
+      ctx.lineTo(fx + 64, 72);
+      ctx.lineTo(fx, 198);
+      ctx.stroke();
+      // Suit buttons
+      ctx.fillStyle = '#1f2937';
+      [235, 295].forEach((by) => {
+        ctx.beginPath();
+        ctx.arc(fx, by, 7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      });
+      // Crisp white folded pocket square on left chest
+      ctx.fillStyle = '#f8fafc';
+      ctx.beginPath();
+      ctx.moveTo(fx + 26, 152);
+      ctx.lineTo(fx + 56, 152);
+      ctx.lineTo(fx + 56, 140);
+      ctx.lineTo(fx + 42, 134);
+      ctx.lineTo(fx + 28, 142);
+      ctx.closePath();
+      ctx.fill();
+      // Subtle club enamel lapel pin
+      if (spec.clubCode) {
+        ctx.fillStyle = accent;
+        ctx.beginPath();
+        ctx.arc(fx + 42, 74, 8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Tailored suit flap pockets
+      ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(fx - 66, 336);
+      ctx.lineTo(fx - 26, 336);
+      ctx.moveTo(fx + 26, 336);
+      ctx.lineTo(fx + 66, 336);
+      ctx.stroke();
+    } else if (spec.role === 'assistant' || spec.role === 'cam_op' || spec.role === 'photographer') {
       // Tailored official coaching tracksuit / technical jacket with zipper, collar trim, pockets & crest!
       ctx.fillStyle = secondary;
       ctx.fillRect(fx - 86, 60, 14, size - 120);

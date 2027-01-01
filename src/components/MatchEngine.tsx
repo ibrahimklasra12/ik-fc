@@ -84,6 +84,7 @@ type CutawayType =
   | 'CROWD_CHEER'
   | 'GK_PREP'
   | 'REF_ARGUE'
+  | 'CONFRONTATION'
   | 'CAPTAIN_MOTIVATE'
   | 'INJURY_CHECK';
 
@@ -224,6 +225,21 @@ function dampAngle(current: number, target: number, lambda: number, dt: number) 
 
 function distXZ(x1: number, z1: number, x2: number, z2: number) {
   return Math.hypot(x2 - x1, z2 - z1);
+}
+
+function hexColorDistance(hexA: string, hexB: string): number {
+  const parse = (h: string) => {
+    const clean = h.replace('#', '');
+    const full = clean.length === 3 ? clean.split('').map((c) => c + c).join('') : clean.padEnd(6, '0');
+    return [
+      parseInt(full.slice(0, 2), 16) || 0,
+      parseInt(full.slice(2, 4), 16) || 0,
+      parseInt(full.slice(4, 6), 16) || 0,
+    ];
+  };
+  const [r1, g1, b1] = parse(hexA);
+  const [r2, g2, b2] = parse(hexB);
+  return Math.hypot(r1 - r2, g1 - g2, b1 - b2);
 }
 
 function pointToSegmentInfo(
@@ -552,6 +568,18 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
       ? selection.opponentClub
       : fallbackOpponent;
   const aiClub = CLUBS[aiClubId];
+  const userPrimaryHex =
+    selection.homeKit === 'away' ? userClub.colors.awayPrimary : userClub.colors.homePrimary;
+  const requestedAwayVariant = selection.awayKit ?? 'home';
+  const aiRequestedHex =
+    requestedAwayVariant === 'away' ? aiClub.colors.awayPrimary : aiClub.colors.homePrimary;
+  // Auto-prevent kit clashes so both teams are always unmistakably distinct
+  const effectiveAwayKitVariant: 'home' | 'away' =
+    hexColorDistance(userPrimaryHex, aiRequestedHex) < 118
+      ? requestedAwayVariant === 'home'
+        ? 'away'
+        : 'home'
+      : requestedAwayVariant;
   const aiDisplayName = selection.activeCareerOpponentName ?? aiClub.name;
   const aiDisplayShort = selection.activeCareerOpponentShort ?? aiClub.shortCode;
   const stadium = STADIUMS.find((s) => s.id === selection.stadiumId) ?? STADIUMS[0];
@@ -784,6 +812,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
     cutawayMode: 'NONE' as CutawayType,
     cutawayTimer: 0,
     cutawayActorId: '',
+    confrontationRivalId: '',
     pendingSubBoard: null as { inNum: number; outNum: number } | null,
     pendingMedicalAlert: null as { x: number; z: number } | null,
     lastPasserProfileId: '' as string,
@@ -1959,7 +1988,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
       for (const p of simRef.current.players) {
         if (playerRigMap.has(p.id)) continue;
         const clubId = p.team === 'user' ? selection.userClub : aiClubId;
-        const kitVariant = p.team === 'user' ? selection.homeKit : selection.awayKit ?? 'home';
+        const kitVariant = p.team === 'user' ? selection.homeKit : effectiveAwayKitVariant;
         const rig = createFootballerRig(
           {
             playerId: p.profileId,
@@ -3439,6 +3468,7 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
                   : owner.x < -PITCH_HALF_X + 16.5 && Math.abs(owner.z) < 20.16;
 
                 let cardLabel = 'FOUL';
+                const shouldConfront = inOpponentBox || opp.yellowCount > 0 || Math.random() < 0.35;
                 if (inOpponentBox || opp.yellowCount > 0 || Math.random() < 0.55) {
                   opp.yellowCount += 1;
                   if (opp.yellowCount >= 2) {
@@ -3453,20 +3483,31 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
                       sim.stats.aiRedCards += 1;
                     }
                     sim.refSignal = 'red_card';
-                    sim.refSignalTimer = 2.2;
+                    sim.refSignalTimer = 2.6;
                     cardLabel = `RED CARD — #${opp.number} ${opp.shortName.toUpperCase()} SENT OFF`;
+                    sim.cutawayMode = 'CONFRONTATION';
+                    sim.cutawayTimer = 2.8;
+                    sim.cutawayActorId = opp.id;
+                    sim.confrontationRivalId = owner.id;
+                    setCutawayTag({
+                      title: cardLabel,
+                      subtitle: `Heated clash! Teammates separate players as referee sends #${opp.number} off`,
+                    });
                   } else {
                     if (opp.team === 'user') sim.stats.userYellowCards += 1;
                     else sim.stats.aiYellowCards += 1;
                     sim.refSignal = 'yellow_card';
-                    sim.refSignalTimer = 1.9;
+                    sim.refSignalTimer = 2.0;
                     cardLabel = `YELLOW CARD — #${opp.number} ${opp.shortName.toUpperCase()}`;
-                    sim.cutawayMode = 'REF_ARGUE';
-                    sim.cutawayTimer = 1.9;
+                    sim.cutawayMode = shouldConfront ? 'CONFRONTATION' : 'REF_ARGUE';
+                    sim.cutawayTimer = shouldConfront ? 2.4 : 1.9;
                     sim.cutawayActorId = opp.id;
+                    sim.confrontationRivalId = owner.id;
                     setCutawayTag({
-                      title: `${cardLabel}`,
-                      subtitle: `${opp.shortName} protests referee decision`,
+                      title: cardLabel,
+                      subtitle: shouldConfront
+                        ? `Rivalry tension! ${owner.shortName} & ${opp.shortName} square up — referee steps in`
+                        : `${opp.shortName} protests referee decision (stays on pitch)`,
                     });
                   }
                   soundFx.playCardWhistle();
@@ -4041,15 +4082,17 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
           scene.remove(oldRig.root);
           oldRig.dispose();
         }
+        const subClubId = target.team === 'user' ? selection.userClub : aiClubId;
+        const subKitVariant = target.team === 'user' ? selection.homeKit : effectiveAwayKitVariant;
         const newRig = createFootballerRig(
           {
             playerId: target.profileId,
             shortName: target.shortName,
             number: target.number,
-            clubId: selection.userClub,
-            kitVariant: selection.homeKit,
+            clubId: subClubId,
+            kitVariant: subKitVariant,
             isGk: target.role === 'GK',
-            isCaptain: target.profileId === selection.captainId,
+            isCaptain: target.team === 'user' && target.profileId === selection.captainId,
           },
           cachedAssets,
           maxAnisotropy
@@ -4289,6 +4332,13 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
         } else if (sim.cutawayMode === 'REF_ARGUE' && p.id === sim.cutawayActorId) {
           overrideCeleb = 'argue';
           playerExpression = 'intense';
+        } else if (
+          sim.cutawayMode === 'CONFRONTATION' &&
+          (p.id === sim.cutawayActorId || p.id === sim.confrontationRivalId)
+        ) {
+          // El Clásico-style heated rivalry confrontation pose (shirt-grab/push energy + furious expression)
+          overrideCeleb = 'argue';
+          playerExpression = p.id === sim.cutawayActorId ? 'roar' : 'intense';
         } else if (sim.cutawayMode === 'INJURY_CHECK' && p.profileId === selection.captainId) {
           overrideCeleb = 'motivate';
         }
@@ -4541,7 +4591,20 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
         const sx = scorer ? scorer.x : bx;
         const sz = scorer ? scorer.z : bz;
         const faceYaw = scorer ? scorer.yaw : 0;
-        if (sim.goalCelebrationPlan) {
+        const scoreDiff = Math.abs(sim.stats.userScore - sim.stats.aiScore);
+        const halfDur = Math.max(1, matchSettingsRef.current.halfDurationSeconds);
+        const liveMatchMin =
+          (sim.half === 2 ? 45 : 0) + (sim.elapsedHalfSec / halfDur) * 45;
+        const isLateDramaticGoal = liveMatchMin >= 80 && scoreDiff <= 1;
+        if (isLateDramaticGoal) {
+          // Dramatic Last-Minute Goal Camera: low sweeping hero orbit with emotional tension FOV punch
+          const t = sim.goalCelebrationTime;
+          const sweepAngle = faceYaw - 0.8 + t * 0.78;
+          const rad = 2.65 + Math.sin(t * 1.1) * 0.55;
+          _camTargetPos.set(sx + Math.sin(sweepAngle) * rad, 1.12 + t * 0.08, sz + Math.cos(sweepAngle) * rad);
+          _camTargetLook.set(sx, 1.38, sz);
+          targetFov = 24.5;
+        } else if (sim.goalCelebrationPlan) {
           targetFov = computeCelebrationCamera(
             sim.goalCelebrationPlan,
             sx,
@@ -4623,6 +4686,15 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
           _camTargetPos.set(ax + 2.8, 1.9, az + 4.2);
           _camTargetLook.set(ax, 1.25, az);
           targetFov = 28.0;
+        } else if (sim.cutawayTimer > 0.4 && sim.cutawayMode === 'CONFRONTATION') {
+          const a = sim.players.find((pl) => pl.id === sim.cutawayActorId);
+          const b = sim.players.find((pl) => pl.id === sim.confrontationRivalId);
+          const mx = a && b ? (a.x + b.x) * 0.5 : a ? a.x : sim.referee.x;
+          const mz = a && b ? (a.z + b.z) * 0.5 : a ? a.z : sim.referee.z;
+          const orbit = sim.cutawayTimer * 0.65;
+          _camTargetPos.set(mx + Math.sin(orbit) * 3.4, 1.52, mz + Math.cos(orbit) * 3.4);
+          _camTargetLook.set(mx, 1.34, mz);
+          targetFov = 25.5;
         } else if (sp.type === 'CORNER_KICK') {
           _camTargetPos.set(sp.spotX * 0.74, 10.2, sp.spotZ * 1.15);
           _camTargetLook.set(goalX - (sp.team === 'user' ? 8 : -8), 1.1, 0);
@@ -5207,13 +5279,26 @@ export const MatchEngine: React.FC<MatchEngineProps> = ({
           </div>
         )}
 
-        {/* Non-Intrusive Sideline Cutaway Lower-Third */}
-        {cutawayTag && phase === 'LIVE' && (
-          <div className="fixed top-16 left-[max(12px,env(safe-area-inset-left))] z-20 max-w-xs rounded-md bg-[#080E1D]/88 border-l-4 border-amber-400 px-3 py-2 shadow-xl">
-            <div className="font-label text-[10px] font-bold uppercase text-amber-300 tracking-wider">
-              {cutawayTag.title}
+        {/* Non-Intrusive Sideline / Confrontation / Card Cutaway Lower-Third (Skippable!) */}
+        {cutawayTag && (phase === 'LIVE' || phase === 'SET_PIECE') && (
+          <div className="pointer-events-auto fixed top-16 left-[max(12px,env(safe-area-inset-left))] z-30 max-w-sm rounded-lg bg-[#080E1D]/92 border-l-4 border-amber-400 px-3.5 py-2.5 shadow-2xl flex items-center gap-3">
+            <div className="min-w-0">
+              <div className="font-label text-[10px] font-bold uppercase text-amber-300 tracking-wider">
+                {cutawayTag.title}
+              </div>
+              <div className="font-body text-xs text-white/90">{cutawayTag.subtitle}</div>
             </div>
-            <div className="font-body text-xs text-white/90">{cutawayTag.subtitle}</div>
+            <button
+              type="button"
+              onClick={() => {
+                simRef.current.cutawayTimer = 0;
+                simRef.current.cutawayMode = 'NONE';
+                setCutawayTag(null);
+              }}
+              className="px-2.5 py-1 rounded border border-white/25 text-[10px] font-label uppercase text-white hover:border-amber-300 shrink-0 cursor-pointer"
+            >
+              Skip
+            </button>
           </div>
         )}
 

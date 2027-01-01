@@ -11,8 +11,9 @@ const ADMIN_SESSION_STORAGE_KEY = 'ikfc_2027_admin_session_v1';
 const NEW_YEAR_POPUP_SESSION_KEY = 'ikfc_2027_new_year_popup_seen_v1';
 
 // Salted SHA-256 digest for offline verification (no plaintext password in client bundle)
-const ADMIN_CODE_SALT = 'ikfc2027-pkt-salt-v1';
-const ADMIN_CODE_SHA256 = '0013d7be692a21113606afd29a30274e14422107b455cb502f717bbcd1cbb211';
+const ADMIN_USERNAME_NORMALIZED = 'ibrahim klasra';
+const ADMIN_CODE_SALT = 'ikfc2027-owner-v2';
+const ADMIN_CODE_SHA256 = 'e0303d70703ef232cc926f199dad37f5a02bb4e1ac8e4c01dc78a0db735ced2e';
 
 // Optional server-issued Bearer token held strictly in JS memory
 let inMemoryAdminToken: string | null = null;
@@ -168,11 +169,10 @@ function timingSafeHexEqual(a: string, b: string): boolean {
 }
 
 /**
- * Returns true if the current instant is strictly before 1 January 2027 12:00 AM PKT.
- * Admin login & logout are strictly available only until December 31, 2026 PKT.
+ * Owner Admin Login & Private AI Assistant remain permanently available.
  */
-export function isAdminSystemAvailable(nowUtcMs: number): boolean {
-  return nowUtcMs < LAUNCH_TARGET_UTC_MS;
+export function isAdminSystemAvailable(_nowUtcMs?: number): boolean {
+  return true;
 }
 
 /**
@@ -204,12 +204,11 @@ export function clearAdminToken(): void {
 }
 
 export function persistAdminSession(nowUtcMs: number = Date.now()): void {
-  if (nowUtcMs >= LAUNCH_TARGET_UTC_MS) return;
   try {
     const rec: AdminSessionRecord = {
       active: true,
       loggedInAtUtc: nowUtcMs,
-      expiresAtUtc: LAUNCH_TARGET_UTC_MS,
+      expiresAtUtc: nowUtcMs + 30 * 24 * 3600 * 1000,
     };
     localStorage.setItem(ADMIN_SESSION_STORAGE_KEY, JSON.stringify(rec));
   } catch {
@@ -218,11 +217,6 @@ export function persistAdminSession(nowUtcMs: number = Date.now()): void {
 }
 
 export function hasActiveAdminSession(nowUtcMs: number = Date.now()): boolean {
-  // Automatically expire & disable admin sessions starting January 1, 2027 PKT
-  if (nowUtcMs >= LAUNCH_TARGET_UTC_MS || isVerifiedPubliclyLaunched()) {
-    logoutAdminSession();
-    return false;
-  }
   try {
     const raw = localStorage.getItem(ADMIN_SESSION_STORAGE_KEY);
     if (!raw) return Boolean(inMemoryAdminToken);
@@ -283,7 +277,6 @@ export function isVerifiedPubliclyLaunched(): boolean {
 
 export function persistVerifiedPublicLaunch(verifiedUtcMs: number): void {
   if (verifiedUtcMs < LAUNCH_TARGET_UTC_MS) return;
-  logoutAdminSession();
   try {
     const record: VerifiedLaunchRecord = {
       unlocked: true,
@@ -496,19 +489,19 @@ async function fetchExternalUtcMs(): Promise<number | null> {
 }
 
 /**
- * Verifies the admin password BOTH online (via server API) AND offline (via salted SHA-256).
- * Strictly disabled starting 1 January 2027, 12:00 AM Pakistan Standard Time (UTC+5).
+ * Verifies the owner credentials BOTH online (server API) AND offline (salted SHA-256).
+ * Permanently enabled for Ibrahim Klasra's private Admin Assistant.
  */
 export async function verifyAdminCode(
   code: string,
-  nowUtcMs: number = getEffectiveNowUtcMs()
+  nowUtcMs: number = getEffectiveNowUtcMs(),
+  username: string = ''
 ): Promise<AdminAuthResult> {
-  if (!isAdminSystemAvailable(nowUtcMs)) {
-    logoutAdminSession();
+  const cleanUser = username.trim().replace(/\s+/g, ' ').toLowerCase();
+  if (cleanUser && cleanUser !== ADMIN_USERNAME_NORMALIZED) {
     return {
       ok: false,
-      launched: true,
-      error: 'Admin login ended on December 31, 2026.',
+      error: 'Invalid owner username or password.',
     };
   }
 
@@ -525,7 +518,7 @@ export async function verifyAdminCode(
               'Content-Type': 'application/json',
               'X-Requested-With': 'IKFC2027',
             },
-            body: JSON.stringify({ code }),
+            body: JSON.stringify({ username, code }),
           },
           3500
         );
@@ -535,26 +528,17 @@ export async function verifyAdminCode(
           ok?: boolean;
           token?: string;
           error?: string;
-          launched?: boolean;
         };
         if (res.ok && data.ok) {
           if (typeof data.token === 'string') {
             inMemoryAdminToken = data.token;
           }
           persistAdminSession(nowUtcMs);
-          return { ok: true, launched: Boolean(data.launched) };
-        }
-        if (data.launched || res.status === 410) {
-          logoutAdminSession();
-          return {
-            ok: false,
-            launched: true,
-            error: data.error || 'Admin login ended on December 31, 2026.',
-          };
+          return { ok: true };
         }
         return {
           ok: false,
-          error: data.error || 'Invalid administrator password.',
+          error: data.error || 'Invalid owner username or password.',
         };
       } catch {
         // Offline or static host — fall through to offline verification
@@ -571,7 +555,7 @@ export async function verifyAdminCode(
 
   return {
     ok: false,
-    error: 'Invalid administrator password.',
+    error: 'Invalid owner username or password.',
   };
 }
 
@@ -591,13 +575,12 @@ export async function syncTrustedUtcTime(): Promise<SyncResult> {
 
   if (isVerifiedPubliclyLaunched()) {
     const effective = Math.max(localNow, LAUNCH_TARGET_UTC_MS);
-    logoutAdminSession();
     return {
       utcMs: effective,
       source: 'verified_cache',
       verifiedByServer: true,
-      adminAuthenticated: false,
-      adminConfigured: false,
+      adminAuthenticated: hasActiveAdminSession(effective),
+      adminConfigured: true,
       needsAdminSetup: false,
     };
   }
@@ -605,16 +588,12 @@ export async function syncTrustedUtcTime(): Promise<SyncResult> {
   const serverStatus = await fetchServerLaunchStatus();
   if (serverStatus) {
     saveLastTrustedUtc(serverStatus.serverUtcMs);
-    const launched = serverStatus.isLaunched || serverStatus.serverUtcMs >= LAUNCH_TARGET_UTC_MS;
-    if (launched) {
-      persistVerifiedPublicLaunch(serverStatus.serverUtcMs);
-    }
     return {
       utcMs: serverStatus.serverUtcMs,
       source: 'server_api',
       verifiedByServer: true,
-      adminAuthenticated: !launched && (serverStatus.adminAuthenticated || hasActiveAdminSession(serverStatus.serverUtcMs)),
-      adminConfigured: !launched,
+      adminAuthenticated: serverStatus.adminAuthenticated || hasActiveAdminSession(serverStatus.serverUtcMs),
+      adminConfigured: true,
       needsAdminSetup: false,
     };
   }
@@ -622,16 +601,12 @@ export async function syncTrustedUtcTime(): Promise<SyncResult> {
   const sameOriginMs = await fetchSameOriginServerDate();
   if (sameOriginMs !== null) {
     saveLastTrustedUtc(sameOriginMs);
-    const launched = sameOriginMs >= LAUNCH_TARGET_UTC_MS;
-    if (launched) {
-      persistVerifiedPublicLaunch(sameOriginMs);
-    }
     return {
       utcMs: sameOriginMs,
       source: 'server_header',
       verifiedByServer: true,
-      adminAuthenticated: !launched && hasActiveAdminSession(sameOriginMs),
-      adminConfigured: !launched,
+      adminAuthenticated: hasActiveAdminSession(sameOriginMs),
+      adminConfigured: true,
       needsAdminSetup: false,
     };
   }
@@ -639,31 +614,22 @@ export async function syncTrustedUtcTime(): Promise<SyncResult> {
   const externalMs = await fetchExternalUtcMs();
   if (externalMs !== null) {
     saveLastTrustedUtc(externalMs);
-    const launched = externalMs >= LAUNCH_TARGET_UTC_MS;
-    if (launched) {
-      persistVerifiedPublicLaunch(externalMs);
-    }
     return {
       utcMs: externalMs,
       source: 'server_header',
       verifiedByServer: true,
-      adminAuthenticated: !launched && hasActiveAdminSession(externalMs),
-      adminConfigured: !launched,
+      adminAuthenticated: hasActiveAdminSession(externalMs),
+      adminConfigured: true,
       needsAdminSetup: false,
     };
   }
 
-  // Pure offline mode: rely on device clock guarded by last trusted UTC timestamp
-  const launchedOffline = localNow >= LAUNCH_TARGET_UTC_MS;
-  if (launchedOffline) {
-    logoutAdminSession();
-  }
   return {
     utcMs: localNow,
     source: 'fallback_local',
     verifiedByServer: false,
-    adminAuthenticated: !launchedOffline && hasActiveAdminSession(localNow),
-    adminConfigured: !launchedOffline,
+    adminAuthenticated: hasActiveAdminSession(localNow),
+    adminConfigured: true,
     needsAdminSetup: false,
   };
 }

@@ -4,6 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import express, { Request, Response } from 'express';
+import { GoogleGenAI } from '@google/genai';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -76,19 +77,27 @@ function getEnvAdminCode(): string | null {
   return val && val.length > 0 ? val : null;
 }
 
-// Salted SHA-256 hash for built-in pre-launch admin access (no plaintext stored)
-const ADMIN_CODE_SALT = 'ikfc2027-pkt-salt-v1';
-const ADMIN_CODE_SHA256 = '0013d7be692a21113606afd29a30274e14422107b455cb502f717bbcd1cbb211';
+// Salted SHA-256 hash for owner login when IKFC_ADMIN_CODE env var is unset (no plaintext stored)
+const ADMIN_USERNAME_NORMALIZED = 'ibrahim klasra';
+const ADMIN_CODE_SALT = 'ikfc2027-owner-v2';
+const ADMIN_CODE_SHA256 = 'e0303d70703ef232cc926f199dad37f5a02bb4e1ac8e4c01dc78a0db735ced2e';
 
 function isAdminConfigured(): boolean {
   return true;
+}
+
+function verifyUsernameServerSide(candidate: string): boolean {
+  if (typeof candidate !== 'string') return false;
+  const norm = candidate.trim().replace(/\s+/g, ' ').toLowerCase();
+  // Accept explicit username or omitted field for backward-compatible re-auth dialog
+  if (!norm) return true;
+  return safeEqualStrings(norm, ADMIN_USERNAME_NORMALIZED);
 }
 
 function verifyPasscodeServerSide(candidate: string): boolean {
   if (typeof candidate !== 'string' || candidate.length === 0 || candidate.length > 128) {
     return false;
   }
-  // Configured process.env passcode always overrides any fallback hash
   const envCode = getEnvAdminCode();
   if (envCode !== null) {
     return safeEqualStrings(candidate, envCode);
@@ -195,7 +204,7 @@ async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '4kb' }));
+  app.use(express.json({ limit: '64kb' }));
 
   // Minimal safe security headers (no X-Frame-Options so iframe preview works smoothly)
   app.use((_req, res, next) => {
@@ -247,10 +256,6 @@ async function startServer() {
       res.status(403).json({ ok: false, error: 'Invalid request origin.' });
       return;
     }
-    if (Date.now() >= LAUNCH_TARGET_UTC_MS) {
-      res.status(410).json({ ok: false, error: 'Game is already publicly launched.' });
-      return;
-    }
     if (isAdminConfigured()) {
       res.status(409).json({ ok: false, error: 'Administrator access is already configured.' });
       return;
@@ -275,29 +280,26 @@ async function startServer() {
   app.post('/api/admin/setup', handleAdminSetup);
   app.post(`${BASE_PATH}/api/admin/setup`, handleAdminSetup);
 
-  // Server-side administrator code verification (code is never exposed to frontend)
+  // Permanent server-side administrator verification (no plaintext password in frontend or repo)
   const handleAdminVerify = (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     if (!isSameOriginOrCustomHeader(req)) {
       res.status(403).json({ ok: false, error: 'Invalid request origin.' });
       return;
     }
-    if (Date.now() >= LAUNCH_TARGET_UTC_MS) {
-      res.status(410).json({ ok: false, launched: true, error: 'Admin login ended on December 31, 2026.' });
-      return;
-    }
     if (isRateLimited(req)) {
       res.status(429).json({ ok: false, error: 'Too many attempts. Please wait a few minutes.' });
       return;
     }
+    const username = typeof req.body?.username === 'string' ? req.body.username : '';
     const code = typeof req.body?.code === 'string' ? req.body.code : '';
-    if (!verifyPasscodeServerSide(code)) {
-      res.status(401).json({ ok: false, error: 'Invalid administrator password.' });
+    if (!verifyUsernameServerSide(username) || !verifyPasscodeServerSide(code)) {
+      res.status(401).json({ ok: false, error: 'Invalid owner username or password.' });
       return;
     }
     resetRateLimit(req);
     const token = signAdminToken();
-    res.json({ ok: true, token });
+    res.json({ ok: true, token, owner: 'Ibrahim Klasra' });
   };
 
   app.post('/api/admin/verify', handleAdminVerify);
@@ -679,124 +681,195 @@ async function startServer() {
     res.json({ ok: true });
   };
 
-  const handleAssistantQuery = (req: Request, res: Response) => {
+  const MEMORY_STORE_FILE = path.resolve(AUTH_STORE_DIR, 'admin-memory.json');
+
+  interface OwnerMemoryNote {
+    id: string;
+    text: string;
+    createdAtUtc: number;
+  }
+
+  let ownerNotes: OwnerMemoryNote[] = [];
+  try {
+    if (fs.existsSync(MEMORY_STORE_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(MEMORY_STORE_FILE, 'utf8'));
+      if (Array.isArray(parsed?.notes)) {
+        ownerNotes = parsed.notes.slice(-40);
+      }
+    }
+  } catch {
+    ownerNotes = [];
+  }
+
+  const saveOwnerNotes = () => {
+    try {
+      fs.mkdirSync(AUTH_STORE_DIR, { recursive: true });
+      const tmp = `${MEMORY_STORE_FILE}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify({ notes: ownerNotes.slice(-40) }), { encoding: 'utf8', mode: 0o600 });
+      fs.renameSync(tmp, MEMORY_STORE_FILE);
+    } catch {
+      // Ignore write failures
+    }
+  };
+
+  const handleGetNotes = (req: Request, res: Response) => {
     if (!requireAdminAuth(req, res)) return;
-    const rawQuery = sanitizeStr(req.body?.query, 300).toLowerCase();
+    res.json({ ok: true, notes: ownerNotes });
+  };
+
+  const handleAddNote = (req: Request, res: Response) => {
+    if (!requireAdminAuth(req, res)) return;
+    const text = sanitizeStr(req.body?.text, 300);
+    if (!text) {
+      res.status(400).json({ ok: false, error: 'Note text is required.' });
+      return;
+    }
+    const note: OwnerMemoryNote = {
+      id: `note_${Date.now().toString(36)}`,
+      text,
+      createdAtUtc: Date.now(),
+    };
+    ownerNotes.push(note);
+    if (ownerNotes.length > 40) ownerNotes = ownerNotes.slice(-40);
+    saveOwnerNotes();
+    res.json({ ok: true, note, notes: ownerNotes });
+  };
+
+  const handleDeleteNote = (req: Request, res: Response) => {
+    if (!requireAdminAuth(req, res)) return;
+    const id = sanitizeStr(req.body?.id, 40);
+    ownerNotes = ownerNotes.filter((n) => n.id !== id);
+    saveOwnerNotes();
+    res.json({ ok: true, notes: ownerNotes });
+  };
+
+  const handleAssistantQuery = async (req: Request, res: Response) => {
+    if (!requireAdminAuth(req, res)) return;
+    const rawQuery = sanitizeStr(req.body?.query, 1000);
+    if (!rawQuery) {
+      res.status(400).json({ ok: false, error: 'Please enter a message for the AI Admin Assistant.' });
+      return;
+    }
+
+    const apiKey = process.env.GEMINI_API_KEY?.trim();
+    if (!apiKey) {
+      res.status(503).json({
+        ok: false,
+        needsApiKey: true,
+        error:
+          'GEMINI_API_KEY is not configured yet. Add GEMINI_API_KEY in Settings > Secrets to activate live AI responses in your private Admin Assistant. (Live Player Tracker tabs still work offline/without the key.)',
+      });
+      return;
+    }
+
     const ov = buildTrackerOverview();
     const s = ov.summary;
     const topClub = ov.clubBreakdown[0];
     const ronaldoCount = ov.superstarBreakdown.find((x) => x.superstar === 'ronaldo')?.count ?? 0;
     const messiCount = ov.superstarBreakdown.find((x) => x.superstar === 'messi')?.count ?? 0;
-    const recentErrors = ov.recentEvents.filter((e) => e.type === 'error').slice(0, 5);
     const onlinePlayers = ov.players.filter((p) => p.isOnline);
+    const recentErrors = ov.recentEvents.filter((e) => e.type === 'error').slice(0, 6);
 
-    let answer = '';
-    const metrics: { label: string; value: string }[] = [];
-    const recommendations: string[] = [];
+    const savedNotesBlock =
+      ownerNotes.length > 0
+        ? ownerNotes.map((n) => `- ${n.text}`).join('\n')
+        : '(No custom owner notes saved yet.)';
 
-    if (/online|who is|active now|live/.test(rawQuery)) {
-      if (onlinePlayers.length === 0) {
-        answer = `There are currently 0 players online (last 90 seconds). ${s.activeToday} unique player(s) have visited today and ${s.totalPlayers} total player(s) are recorded.`;
-      } else {
-        const names = onlinePlayers
-          .slice(0, 8)
-          .map((p) => `${p.displayName} (${p.lastScreen}, ${p.deviceType}${p.avgFps ? `, ${p.avgFps} FPS` : ''})`)
-          .join(', ');
-        answer = `${onlinePlayers.length} player(s) online right now: ${names}.`;
-      }
-      metrics.push(
-        { label: 'Online Now', value: String(s.onlineNow) },
-        { label: 'Active Today', value: String(s.activeToday) },
-        { label: 'Total Players', value: String(s.totalPlayers) },
-        { label: 'Sessions', value: String(s.totalSessions) }
-      );
-    } else if (/fps|perf|lag|slow|health|smooth|stutter/.test(rawQuery)) {
-      const fpsLabel = s.avgFps !== null ? `${s.avgFps} FPS` : 'No FPS sample yet';
-      answer =
-        s.avgFps === null
-          ? `Performance monitoring is active, with ${s.perfWarningCount} low-FPS warning(s) recorded. Play a match to populate live FPS telemetry.`
-          : s.avgFps >= 50
-          ? `Healthy frame pacing! Average reported FPS across tracked players is ${fpsLabel} with ${s.perfWarningCount} low-FPS warning(s).`
-          : `Average reported FPS is ${fpsLabel} with ${s.perfWarningCount} low-FPS warning(s). Some devices may benefit from Medium/Low graphics quality preset.`;
-      metrics.push(
-        { label: 'Average FPS', value: s.avgFps !== null ? String(s.avgFps) : '—' },
-        { label: 'FPS Warnings', value: String(s.perfWarningCount) },
-        { label: 'Runtime Errors', value: String(s.errorCount) },
-        { label: 'Online Devices', value: String(s.onlineNow) }
-      );
-      if (s.perfWarningCount > 0) {
-        recommendations.push('Recommend players on older phones switch Graphics Quality to Medium or Auto.');
-      } else {
-        recommendations.push('No sustained frame-drop alerts reported so far.');
-      }
-    } else if (/ronaldo|messi|star|superstar/.test(rawQuery)) {
-      const total = ronaldoCount + messiCount;
-      const leader =
-        total === 0
-          ? 'No superstar picks tracked yet'
-          : ronaldoCount > messiCount
-          ? `Ronaldo leads (${ronaldoCount} vs ${messiCount})`
-          : messiCount > ronaldoCount
-          ? `Messi leads (${messiCount} vs ${ronaldoCount})`
-          : `Ronaldo and Messi are tied (${ronaldoCount} each)`;
-      answer = `Superstar preference breakdown: ${leader}.`;
-      metrics.push(
-        { label: 'Ronaldo Picks', value: String(ronaldoCount) },
-        { label: 'Messi Picks', value: String(messiCount) },
-        { label: 'Goals Scored', value: String(s.totalGoals) },
-        { label: 'Matches', value: String(s.totalMatchesStarted) }
-      );
-    } else if (/club|team|popular/.test(rawQuery)) {
-      const clubList = ov.clubBreakdown
-        .slice(0, 5)
-        .map((c) => `${c.clubId.replace(/_/g, ' ')} (${c.count})`)
-        .join(', ');
-      answer = topClub
-        ? `Most popular club right now: ${topClub.clubId.replace(/_/g, ' ')} with ${topClub.count} player(s). Full ranking: ${clubList}.`
-        : 'No club selections have been recorded yet.';
-      metrics.push(
-        { label: 'Top Club', value: topClub ? topClub.clubId.replace(/_/g, ' ').toUpperCase() : '—' },
-        { label: 'Tracked Clubs', value: String(ov.clubBreakdown.length) },
-        { label: 'Total Players', value: String(s.totalPlayers) },
-        { label: 'Matches', value: String(s.totalMatchesStarted) }
-      );
-    } else if (/error|bug|crash|warn|issue|problem/.test(rawQuery)) {
-      if (recentErrors.length === 0) {
-        answer = `Clean bill of health! Zero runtime errors logged across ${s.totalSessions} session(s). (${s.perfWarningCount} low-FPS warning(s)).`;
-      } else {
-        answer = `${s.errorCount} runtime error(s) logged. Most recent: ${recentErrors
-          .map((e) => `"${e.label}" (${formatPktNow(e.tsUtc)})`)
-          .join('; ')}.`;
-        recommendations.push('Review Activity & Errors tab for exact timestamps and affected devices.');
-      }
-      metrics.push(
-        { label: 'Errors', value: String(s.errorCount) },
-        { label: 'FPS Warnings', value: String(s.perfWarningCount) },
-        { label: 'Events Logged', value: String(ov.recentEvents.length) },
-        { label: 'Online Now', value: String(s.onlineNow) }
-      );
-    } else {
-      answer = `IK FC Live Summary (${ov.serverTimePkt} PKT):\n• ${s.onlineNow} player(s) online right now (${s.totalPlayers} total tracked, ${s.activeToday} active today).\n• ${s.totalMatchesStarted} match(es) started, ${s.totalMatchesCompleted} completed, ${s.totalGoals} goal(s) scored.\n• Superstar split: Ronaldo ${ronaldoCount} vs Messi ${messiCount}.${topClub ? ` Top club: ${topClub.clubId.replace(/_/g, ' ')}.` : ''}\n• Health: ${s.avgFps !== null ? `${s.avgFps} avg FPS` : 'waiting for FPS samples'}, ${s.errorCount} error(s), ${s.perfWarningCount} perf warning(s).`;
-      metrics.push(
+    const systemInstruction = [
+      'You are the Private AI Admin Assistant for IK FC 27, talking directly to the game owner and creator, Ibrahim Klasra.',
+      'Language rule: Mirror Ibrahim’s language naturally. If he writes in Roman Urdu (Urdu written in English letters), reply in clear, warm, friendly Roman Urdu. If he writes in English, reply in crisp, helpful English. Keep answers practical, direct, and easy to scan.',
+      'Identity & Knowledge Base (verified facts about IK FC 27 — never invent features that do not exist):',
+      '- Owner & Creator: Ibrahim Klasra. Official name: IK FC 27 (logo: IKFC 27).',
+      '- Architecture: React + Vite + TypeScript + Three.js 3D engine + Express backend + PWA offline pack (IndexedDB + Cache Storage + Service Worker).',
+      '- Main Menu: Ultra-clean single-screen mobile-friendly layout (NO Ronaldo/Messi photos on main menu) with prominent START GAME and one unified INSTALL APP button.',
+      '- START GAME Hub: Single vertically scrollable one-finger page combining complete Kickoff match setup (teams, kits, squad/lineup, captain, stadium, weather, difficulty, match length), Career Mode, Special Modes, Settings (HIGH/MEDIUM/LOW/Auto graphics, camera, audio/music, manual switching, VAR, replays), Player Profile name, and About Creator (with Ibrahim’s original unchanged portrait).',
+      '- First-Launch Experience: Welcome popup -> Player Name Registration (saved permanently in localStorage) -> Complete offline pack download & verification -> Personalized greeting ("WELCOME, MR. [NAME]!").',
+      '- Loading Screen: GTA-style cinematic rotating local football photos with verified motivational quotes and real progress tracking, backed by an offline-capable Web Audio stadium electronic soundtrack.',
+      '- Clubs & Kits: 8 clubs (Real Madrid, FC Barcelona, Man City, Bayern Munich, Liverpool, PSG, Arsenal, Inter Milan) with authentic home/away/GK kits, crests, numbers, automatic clash protection, and accurate substitution kit inheritance.',
+      '- Match Engine: 6 cinematic cameras (TV Broadcast, Close-Up, Goal Celebration, Slow-Mo Replay, Dramatic Last-Minute Goal Camera, Pre-Match Cinematic), realistic sculpted managers/coaches on touchline/dugout benches, occasional El Clásico-style foul confrontations (skippable close-up, teammates separating, referee intervening), context-sensitive Yellow & Red cards (yellow never auto-subs, red sends off with close-up + sub option), and full substitution board sequence.',
+      '- Performance: Adaptive HIGH/MEDIUM/LOW/Auto graphics tiers targeting smooth 60 FPS on Android with frustumCulled=false bone meshes so players never disappear.',
+      '- Saved Owner Notes:',
+      savedNotesBlock,
+      '',
+      `LIVE PLAYER TRACKER SNAPSHOT (${ov.serverTimePkt} PKT):`,
+      `- Online now (last 90s): ${s.onlineNow} (${onlinePlayers.slice(0, 6).map((p) => `${p.displayName} on ${p.lastScreen}, ${p.deviceType}${p.avgFps ? `, ${p.avgFps} FPS` : ''}`).join('; ') || 'none'})`,
+      `- Total players tracked: ${s.totalPlayers} | Active today: ${s.activeToday} | Total sessions: ${s.totalSessions}`,
+      `- Matches started: ${s.totalMatchesStarted} | Completed: ${s.totalMatchesCompleted} | Goals scored: ${s.totalGoals}`,
+      `- Avg FPS: ${s.avgFps !== null ? s.avgFps : 'no samples yet'} | Low-FPS warnings: ${s.perfWarningCount} | Runtime errors: ${s.errorCount}`,
+      `- Superstar split: Ronaldo ${ronaldoCount} vs Messi ${messiCount} | Top club: ${topClub ? `${topClub.clubId.replace(/_/g, ' ')} (${topClub.count})` : 'none yet'}`,
+      `- Recent errors: ${recentErrors.map((e) => `"${e.label}" (${formatPktNow(e.tsUtc)})`).join('; ') || 'none'}`,
+      '',
+      'Be honest about what is live vs pending, never fabricate fake user counts, and give Ibrahim clear next steps when asked about bugs, improvements, or ideas.',
+    ].join('\n');
+
+    // Replay recent multi-turn conversation history safely
+    const rawHistory = Array.isArray(req.body?.history) ? req.body.history : [];
+    const safeHistory = rawHistory
+      .slice(-14)
+      .filter(
+        (m: unknown): m is { role: 'user' | 'model'; text: string } =>
+          Boolean(m) &&
+          typeof m === 'object' &&
+          ((m as { role?: string }).role === 'user' || (m as { role?: string }).role === 'model') &&
+          typeof (m as { text?: string }).text === 'string' &&
+          (m as { text: string }).text.trim().length > 0
+      )
+      .map((m: { role: 'user' | 'model'; text: string }) => ({
+        role: m.role,
+        content: [{ type: 'text' as const, text: m.text.slice(0, 1200) }],
+      }));
+
+    try {
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: {
+          headers: { 'User-Agent': 'aistudio-build' },
+        },
+      });
+
+      const interactionInput =
+        safeHistory.length > 0
+          ? [
+              ...safeHistory,
+              { role: 'user' as const, content: [{ type: 'text' as const, text: rawQuery }] },
+            ]
+          : rawQuery;
+
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        system_instruction: systemInstruction,
+        input: interactionInput,
+        store: false,
+      });
+
+      const answer =
+        (interaction as { output_text?: string }).output_text?.trim() ||
+        'AI returned an empty response. Please try asking again.';
+
+      const metrics = [
         { label: 'Online Now', value: String(s.onlineNow) },
         { label: 'Total Players', value: String(s.totalPlayers) },
         { label: 'Goals Scored', value: String(s.totalGoals) },
-        { label: 'Avg FPS', value: s.avgFps !== null ? String(s.avgFps) : '—' }
-      );
-      if (s.totalPlayers === 0) {
-        recommendations.push('Play a match or open the app on another device to see live player stats populate automatically.');
-      }
-      if (s.errorCount > 0) {
-        recommendations.push(`Check the ${s.errorCount} logged error(s) in the Activity & Errors tab.`);
-      }
+        { label: 'Avg FPS', value: s.avgFps !== null ? String(s.avgFps) : '—' },
+      ];
+
+      res.json({ ok: true, answer, metrics, recommendations: [] });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'AI request failed.';
+      console.error('Admin Assistant Gemini error:', msg);
+      res.status(502).json({
+        ok: false,
+        error: `AI model error: ${msg.slice(0, 180)}`,
+      });
     }
-
-    res.json({ ok: true, answer, metrics, recommendations });
   };
 
   app.get(['/api/admin/tracker/overview', `${BASE_PATH}/api/admin/tracker/overview`], handleTrackerOverview);
   app.get(['/api/admin/tracker/export', `${BASE_PATH}/api/admin/tracker/export`], handleTrackerExport);
   app.post(['/api/admin/tracker/clear', `${BASE_PATH}/api/admin/tracker/clear`], handleTrackerClear);
+  app.get(['/api/admin/assistant/notes', `${BASE_PATH}/api/admin/assistant/notes`], handleGetNotes);
+  app.post(['/api/admin/assistant/notes', `${BASE_PATH}/api/admin/assistant/notes`], handleAddNote);
+  app.post(['/api/admin/assistant/notes/delete', `${BASE_PATH}/api/admin/assistant/notes/delete`], handleDeleteNote);
   app.post(['/api/admin/assistant/query', `${BASE_PATH}/api/admin/assistant/query`], handleAssistantQuery);
 
   if (!IS_PROD) {

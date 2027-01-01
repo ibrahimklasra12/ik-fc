@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AdminDashboardModal } from './components/AdminDashboardModal';
 import { CareerMode } from './components/CareerMode';
+import { CinematicLoadingScreen } from './components/CinematicLoadingScreen';
+import {
+  FirstLaunchFlow,
+  getSavedPlayerName,
+  isOnboardingDone,
+  markOnboardingDone,
+  savePlayerName,
+} from './components/FirstLaunchFlow';
 import { GameModeSelection } from './components/GameModeSelection';
 import { LandscapeGuardOverlay } from './components/LandscapeGuardOverlay';
 import { LaunchGate, useAdminSession } from './components/LaunchGate';
@@ -9,6 +17,7 @@ import { MatchEngine } from './components/MatchEngine';
 import { PlayerSelection } from './components/PlayerSelection';
 import { SettingsScreen } from './components/SettingsScreen';
 import { StadiumSelection } from './components/StadiumSelection';
+import { StartGameHub } from './components/StartGameHub';
 import { TeamSelection } from './components/TeamSelection';
 import { TopBroadcastHeader } from './components/TopBroadcastHeader';
 import { UpdatesCenter } from './components/UpdatesCenter';
@@ -34,7 +43,7 @@ import {
   SuperstarId,
 } from './types/game';
 import { musicEngine } from './utils/musicEngine';
-import { playerTracker } from './utils/playerTracker';
+import { playerTracker, setTrackerDisplayName } from './utils/playerTracker';
 import { soundFx } from './utils/soundFx';
 
 const SETTINGS_STORAGE_KEY = 'ik_fc_2026_settings_v3';
@@ -95,11 +104,15 @@ function IKFCGameApp() {
   const [adminPanelOpen, setAdminPanelOpen] = useState(false);
   const [adminInitialTab, setAdminInitialTab] = useState<'overview' | 'assistant'>('overview');
   const [adminAuthOpen, setAdminAuthOpen] = useState(false);
+  const [adminAuthUser, setAdminAuthUser] = useState('');
   const [adminAuthPwd, setAdminAuthPwd] = useState('');
   const [adminAuthErr, setAdminAuthErr] = useState<string | null>(null);
   const [adminAuthBusy, setAdminAuthBusy] = useState(false);
   const [openAssistantAfterAuth, setOpenAssistantAfterAuth] = useState(false);
-  const [showPostLaunchNotice, setShowPostLaunchNotice] = useState(false);
+  const [playerName, setPlayerName] = useState<string>(() => getSavedPlayerName());
+  const [showOnboarding, setShowOnboarding] = useState<boolean>(() => !isOnboardingDone() || !getSavedPlayerName());
+  const [bootLoadingPct, setBootLoadingPct] = useState<number>(0);
+  const [showBootLoading, setShowBootLoading] = useState<boolean>(true);
 
   const [settings, setSettings] = useState<GameSettings>(() => {
     const loaded = loadStored(SETTINGS_STORAGE_KEY, DEFAULT_SETTINGS);
@@ -131,6 +144,8 @@ function IKFCGameApp() {
   // Unlock background music safely on first user gesture & start global player tracker
   useEffect(() => {
     playerTracker.init();
+    const existingName = getSavedPlayerName();
+    if (existingName) setTrackerDisplayName(existingName);
     const unlock = () => musicEngine.unlockFromGesture();
     window.addEventListener('pointerdown', unlock, { once: true, passive: true });
     window.addEventListener('keydown', unlock, { once: true, passive: true });
@@ -138,6 +153,38 @@ function IKFCGameApp() {
       window.removeEventListener('pointerdown', unlock);
       window.removeEventListener('keydown', unlock);
       playerTracker.dispose();
+    };
+  }, []);
+
+  // Fast real boot progress (fonts + DOM ready + cached assets check) — zero artificial delay
+  useEffect(() => {
+    let active = true;
+    const step = (pct: number) => {
+      if (active) setBootLoadingPct(pct);
+    };
+    step(28);
+    const fontsPromise =
+      typeof document !== 'undefined' && document.fonts?.ready
+        ? document.fonts.ready.catch(() => undefined)
+        : Promise.resolve();
+    const t1 = window.setTimeout(() => step(62), 180);
+    fontsPromise.then(() => {
+      if (!active) return;
+      step(100);
+      window.setTimeout(() => {
+        if (active) setShowBootLoading(false);
+      }, 280);
+    });
+    const maxCap = window.setTimeout(() => {
+      if (active) {
+        step(100);
+        setShowBootLoading(false);
+      }
+    }, 1400);
+    return () => {
+      active = false;
+      window.clearTimeout(t1);
+      window.clearTimeout(maxCap);
     };
   }, []);
 
@@ -238,27 +285,29 @@ function IKFCGameApp() {
     });
   };
 
-  const handleSelectSuperstar = (star: SuperstarId) => {
-    if (star === 'ronaldo') {
-      handleUpdateSelection({
-        featuredSuperstar: 'ronaldo',
-        userClub: 'real_madrid',
-        opponentClub: 'fc_barcelona',
-        captainId: 'ronaldo',
-        formation: '4-2-3-1',
-        userLineupIds: undefined,
-      });
-    } else {
-      handleUpdateSelection({
-        featuredSuperstar: 'messi',
-        userClub: 'fc_barcelona',
-        opponentClub: 'real_madrid',
-        captainId: 'messi',
-        formation: '4-3-3',
-        userLineupIds: undefined,
-      });
+  const handleSavePlayerName = useCallback((name: string) => {
+    const cleaned = savePlayerName(name);
+    if (cleaned) {
+      setPlayerName(cleaned);
+      setTrackerDisplayName(cleaned);
     }
-  };
+  }, []);
+
+  const handleInstallAppAndPack = useCallback(async () => {
+    if (canPromptInstall && !isInstalled) {
+      try {
+        await promptInstall();
+      } catch {
+        // Continue downloading offline game pack even if PWA prompt dismissed/unavailable
+      }
+    }
+    await downloadOfflineGame();
+  }, [canPromptInstall, isInstalled, promptInstall, downloadOfflineGame]);
+
+  const handleFinishOnboarding = useCallback(() => {
+    markOnboardingDone();
+    setShowOnboarding(false);
+  }, []);
 
   const settingsSoundRef = useRef({ soundEnabled: settings.soundEnabled, musicEnabled: settings.musicEnabled ?? true });
   settingsSoundRef.current = { soundEnabled: settings.soundEnabled, musicEnabled: settings.musicEnabled ?? true };
@@ -338,40 +387,35 @@ function IKFCGameApp() {
       activeCareerOpponentName: undefined,
       activeCareerOpponentShort: undefined,
     });
-    setScreen(wasCareer ? 'CAREER' : 'GAME_MODES');
+    setScreen(wasCareer ? 'CAREER' : 'START_HUB');
   }, [handleUpdateSelection]);
 
   const handleOpenAdminAssistant = useCallback(() => {
-    if (canUseAdmin && isAdminLoggedIn) {
+    if (isAdminLoggedIn) {
       setAdminInitialTab('assistant');
       setAdminPanelOpen(true);
       return;
     }
-    if (canUseAdmin) {
-      setOpenAssistantAfterAuth(true);
-      setAdminAuthErr(null);
-      setAdminAuthOpen(true);
-      return;
-    }
-    setShowPostLaunchNotice(true);
-  }, [canUseAdmin, isAdminLoggedIn]);
-
-  const handleOpenAdminAuth = useCallback(() => {
-    if (!canUseAdmin) return;
-    setOpenAssistantAfterAuth(false);
+    setOpenAssistantAfterAuth(true);
     setAdminAuthErr(null);
     setAdminAuthOpen(true);
-  }, [canUseAdmin]);
+  }, [isAdminLoggedIn]);
+
+  const handleOpenAdminAuth = useCallback(() => {
+    setOpenAssistantAfterAuth(true);
+    setAdminAuthErr(null);
+    setAdminAuthOpen(true);
+  }, []);
 
   const handleAdminAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!adminAuthPwd.trim() || adminAuthBusy) return;
+    if (!adminAuthUser.trim() || !adminAuthPwd.trim() || adminAuthBusy) return;
     setAdminAuthBusy(true);
     setAdminAuthErr(null);
-    const res = await verifyAdminCode(adminAuthPwd.trim());
+    const res = await verifyAdminCode(adminAuthPwd, undefined, adminAuthUser);
     setAdminAuthBusy(false);
     if (!res.ok) {
-      setAdminAuthErr(res.error || 'Invalid administrator password.');
+      setAdminAuthErr(res.error || 'Invalid owner username or password.');
       return;
     }
     setAdminAuthPwd('');
@@ -422,47 +466,73 @@ function IKFCGameApp() {
         <div className="absolute inset-0 bg-gradient-to-t from-dark-surface-container-lowest via-transparent to-dark-surface-container-lowest/90" />
       </div>
 
-      <TopBroadcastHeader
-        currentScreen={screen}
-        userClub={selection.userClub}
-        opponentClub={selection.opponentClub}
-        settings={settings}
-        isOnline={isOnline}
-        offlineState={offlineState}
-        isInstalled={isInstalled}
-        updateState={updateState}
-        updateProgress={updateProgress}
-        updateMessage={updateMessage}
-        onCheckUpdates={checkForUpdates}
-        onApplyUpdate={applyUpdate}
-        onDismissUpdate={dismissUpdateNotice}
-        onNavigate={setScreen}
-        onToggleSound={handleToggleSound}
-        showAdminLogout={canUseAdmin && isAdminLoggedIn}
-        onAdminLogout={logoutAdmin}
-        onOpenAdminPanel={() => {
-          setAdminInitialTab('overview');
-          setAdminPanelOpen(true);
-        }}
-      />
+      {screen !== 'MAIN_MENU' && screen !== 'START_HUB' && (
+        <TopBroadcastHeader
+          currentScreen={screen}
+          userClub={selection.userClub}
+          opponentClub={selection.opponentClub}
+          settings={settings}
+          isOnline={isOnline}
+          offlineState={offlineState}
+          isInstalled={isInstalled}
+          updateState={updateState}
+          updateProgress={updateProgress}
+          updateMessage={updateMessage}
+          onCheckUpdates={checkForUpdates}
+          onApplyUpdate={applyUpdate}
+          onDismissUpdate={dismissUpdateNotice}
+          onNavigate={setScreen}
+          onToggleSound={handleToggleSound}
+          showAdminLogout={canUseAdmin && isAdminLoggedIn}
+          onAdminLogout={logoutAdmin}
+          onOpenAdminPanel={() => {
+            setAdminInitialTab('overview');
+            setAdminPanelOpen(true);
+          }}
+        />
+      )}
 
       {screen === 'MAIN_MENU' && (
         <MainMenu
-          selection={selection}
+          playerName={playerName}
+          soundEnabled={settings.soundEnabled}
           isOnline={isOnline}
           canPromptInstall={canPromptInstall}
           isInstalled={isInstalled}
           isIOS={isIOS}
           offlineState={offlineState}
-          updateState={updateState}
-          canUseAdmin={canUseAdmin}
+          downloadProgress={downloadProgress}
+          downloadedBytes={downloadedBytes}
+          currentFileLabel={currentFileLabel}
+          storageInsufficient={storageInsufficient}
           isAdminLoggedIn={isAdminLoggedIn}
-          onPromptInstall={promptInstall}
-          onSelectSuperstar={handleSelectSuperstar}
-          onNavigate={setScreen}
+          onToggleSound={handleToggleSound}
+          onStartGame={() => setScreen('START_HUB')}
+          onInstallAppAndPack={handleInstallAppAndPack}
           onOpenAdminAssistant={handleOpenAdminAssistant}
           onOpenAdminAuth={handleOpenAdminAuth}
           onAdminLogout={logoutAdmin}
+        />
+      )}
+
+      {screen === 'START_HUB' && (
+        <StartGameHub
+          playerName={playerName}
+          selection={selection}
+          settings={settings}
+          career={career}
+          offlineState={offlineState}
+          updateState={updateState}
+          downloadProgress={downloadProgress}
+          onSavePlayerName={handleSavePlayerName}
+          onSelectClub={handleSelectClub}
+          onUpdateSelection={handleUpdateSelection}
+          onUpdateSettings={handleUpdateSettings}
+          onStartMatch={handleStartMatch}
+          onNavigate={setScreen}
+          onInstallAppAndPack={handleInstallAppAndPack}
+          onCheckUpdates={checkForUpdates}
+          onBack={() => setScreen('MAIN_MENU')}
         />
       )}
 
@@ -550,63 +620,85 @@ function IKFCGameApp() {
         />
       )}
 
-      {/* BOTTOM LANDSCAPE CONTROL & RULES STRIP */}
-      <footer className="hidden md:flex relative z-10 w-full px-4 sm:px-page-margin py-gutter-md border-t border-dark-outline-variant/60 bg-dark-surface-container-lowest/90 flex-wrap items-center justify-between gap-gutter-md">
-        <div className="flex flex-wrap items-center gap-gutter-md sm:gap-gutter-lg">
-          <div className="flex items-center gap-gutter-xs text-metallic-silver">
-            <span className="material-symbols-outlined text-title-md text-electric-blue" aria-hidden="true">
-              gamepad
-            </span>
-            <span className="font-label text-label-sm uppercase">
-              Left Thumb: Virtual Joystick (or WASD)
-            </span>
+      {/* BOTTOM LANDSCAPE CONTROL & RULES STRIP (Hidden on 1-screen Main Menu) */}
+      {screen !== 'MAIN_MENU' && (
+        <footer className="hidden md:flex relative z-10 w-full px-4 sm:px-page-margin py-gutter-md border-t border-dark-outline-variant/60 bg-dark-surface-container-lowest/90 flex-wrap items-center justify-between gap-gutter-md">
+          <div className="flex flex-wrap items-center gap-gutter-md sm:gap-gutter-lg">
+            <div className="flex items-center gap-gutter-xs text-metallic-silver">
+              <span className="material-symbols-outlined text-title-md text-electric-blue" aria-hidden="true">
+                gamepad
+              </span>
+              <span className="font-label text-label-sm uppercase">
+                Left Thumb: Virtual Joystick (or WASD)
+              </span>
+            </div>
+            <div className="flex items-center gap-gutter-xs text-metallic-silver">
+              <span className="material-symbols-outlined text-title-md text-electric-blue" aria-hidden="true">
+                touch_app
+              </span>
+              <span className="font-label text-label-sm uppercase">
+                Right Thumb: Shoot • Pass • Sprint • Skill • Tackle • Switch
+              </span>
+            </div>
           </div>
-          <div className="flex items-center gap-gutter-xs text-metallic-silver">
-            <span className="material-symbols-outlined text-title-md text-electric-blue" aria-hidden="true">
-              touch_app
-            </span>
-            <span className="font-label text-label-sm uppercase">
-              Right Thumb: Shoot • Pass • Sprint • Skill • Tackle • Switch
-            </span>
-          </div>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-gutter-md">
-          <div className="flex items-center gap-gutter-xs text-dark-on-surface-variant">
-            <span
-              className={`material-symbols-outlined text-title-md ${
-                settings.varEnabled ? 'text-dark-tertiary' : 'text-dark-outline'
-              }`}
-              aria-hidden="true"
-            >
-              gavel
-            </span>
-            <span className="font-label text-label-sm uppercase">
-              VAR Review &amp; Offside {settings.varEnabled ? 'Active' : 'Off'}
-            </span>
+          <div className="flex flex-wrap items-center gap-gutter-md">
+            <div className="flex items-center gap-gutter-xs text-dark-on-surface-variant">
+              <span
+                className={`material-symbols-outlined text-title-md ${
+                  settings.varEnabled ? 'text-dark-tertiary' : 'text-dark-outline'
+                }`}
+                aria-hidden="true"
+              >
+                gavel
+              </span>
+              <span className="font-label text-label-sm uppercase">
+                VAR Review &amp; Offside {settings.varEnabled ? 'Active' : 'Off'}
+              </span>
+            </div>
+            <div className="flex items-center gap-gutter-xs text-dark-on-surface-variant">
+              <span
+                className={`material-symbols-outlined text-title-md ${
+                  settings.slowMoReplayEnabled ? 'text-electric-blue' : 'text-dark-outline'
+                }`}
+                aria-hidden="true"
+              >
+                videocam
+              </span>
+              <span className="font-label text-label-sm uppercase">
+                Auto Slow-Mo Goal Replay {settings.slowMoReplayEnabled ? 'Active' : 'Off'}
+              </span>
+            </div>
           </div>
-          <div className="flex items-center gap-gutter-xs text-dark-on-surface-variant">
-            <span
-              className={`material-symbols-outlined text-title-md ${
-                settings.slowMoReplayEnabled ? 'text-electric-blue' : 'text-dark-outline'
-              }`}
-              aria-hidden="true"
-            >
-              videocam
-            </span>
-            <span className="font-label text-label-sm uppercase">
-              Auto Slow-Mo Goal Replay {settings.slowMoReplayEnabled ? 'Active' : 'Off'}
-            </span>
-          </div>
-        </div>
-      </footer>
+        </footer>
+      )}
 
       <LandscapeGuardOverlay
         visible={needsRotatePrompt}
         onRetryLock={() => tryLockLandscape(true)}
       />
 
-      {canUseAdmin && isAdminLoggedIn && (
+      {showBootLoading && <CinematicLoadingScreen progressPct={bootLoadingPct} />}
+
+      {!showBootLoading && showOnboarding && (
+        <FirstLaunchFlow
+          playerName={playerName}
+          offlineState={offlineState}
+          downloadProgress={downloadProgress}
+          completedFiles={completedFiles}
+          totalFiles={totalFiles}
+          downloadedBytes={downloadedBytes}
+          currentFileLabel={currentFileLabel}
+          storageInsufficient={storageInsufficient}
+          canPromptInstall={canPromptInstall}
+          isIOS={isIOS}
+          onSaveName={handleSavePlayerName}
+          onStartInstallAndDownload={handleInstallAppAndPack}
+          onFinish={handleFinishOnboarding}
+        />
+      )}
+
+      {isAdminLoggedIn && (
         <AdminDashboardModal
           isOpen={adminPanelOpen}
           initialTab={adminInitialTab}
@@ -614,86 +706,60 @@ function IKFCGameApp() {
         />
       )}
 
-      {canUseAdmin && !isAdminLoggedIn && adminAuthOpen && (
+      {!isAdminLoggedIn && adminAuthOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/82 p-4"
           role="dialog"
           aria-modal="true"
-          aria-label="Admin Login"
+          aria-label="Owner Admin Login"
           onClick={() => setAdminAuthOpen(false)}
         >
           <form
             onSubmit={handleAdminAuthSubmit}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm rounded-xl border border-[#FBBF24]/50 bg-[#0A101E] p-6 shadow-2xl flex flex-col gap-4"
+            className="w-full max-w-sm rounded-2xl border border-[#FBBF24]/50 bg-[#0A101E] p-6 shadow-2xl flex flex-col gap-3.5"
           >
             <div>
               <h3 className="font-display text-2xl font-black italic uppercase text-white">
-                Admin Login
+                Owner Login
               </h3>
               <p className="mt-1 font-body text-xs text-[#94A3B8]">
-                {openAssistantAfterAuth
-                  ? 'Sign in to access the IK FC 27 Admin Assistant and live tracker.'
-                  : 'Owner login available until 31 December 2026 (PKT).'}
+                Private AI Admin Assistant &amp; live player tracker — permanently available for the owner.
               </p>
             </div>
+            <input
+              type="text"
+              value={adminAuthUser}
+              onChange={(e) => setAdminAuthUser(e.target.value)}
+              placeholder="Owner username"
+              autoFocus
+              className="w-full min-h-[44px] rounded-xl border border-white/20 bg-[#050811] px-3.5 py-2.5 text-sm text-white focus:border-[#FBBF24] focus:outline-none"
+            />
             <input
               type="password"
               value={adminAuthPwd}
               onChange={(e) => setAdminAuthPwd(e.target.value)}
-              placeholder="Enter admin password"
-              autoFocus
-              className="w-full min-h-[44px] rounded-lg border border-white/20 bg-[#050811] px-3.5 py-2.5 text-sm text-white focus:border-[#FBBF24] focus:outline-none"
+              placeholder="Password"
+              className="w-full min-h-[44px] rounded-xl border border-white/20 bg-[#050811] px-3.5 py-2.5 text-sm text-white focus:border-[#FBBF24] focus:outline-none"
             />
-            {adminAuthErr && (
-              <p className="text-xs text-rose-400">{adminAuthErr}</p>
-            )}
-            <div className="flex items-center justify-end gap-2">
+            {adminAuthErr && <p className="text-xs text-rose-400">{adminAuthErr}</p>}
+            <div className="flex items-center justify-end gap-2 pt-1">
               <button
                 type="button"
                 onClick={() => setAdminAuthOpen(false)}
-                className="min-h-[44px] px-4 py-2 rounded-lg border border-white/15 text-[#CBD5E1] hover:text-white font-label text-xs uppercase cursor-pointer"
+                className="min-h-[44px] px-4 py-2 rounded-xl border border-white/15 text-[#CBD5E1] hover:text-white font-label text-xs uppercase cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                disabled={adminAuthBusy || !adminAuthPwd.trim()}
-                className="min-h-[44px] px-5 py-2 rounded-lg bg-[#FBBF24] disabled:opacity-50 text-[#050811] font-display text-xs font-black italic uppercase cursor-pointer"
+                disabled={adminAuthBusy || !adminAuthUser.trim() || !adminAuthPwd.trim()}
+                className="min-h-[44px] px-5 py-2 rounded-xl bg-[#FBBF24] disabled:opacity-50 text-[#050811] font-display text-xs font-black italic uppercase cursor-pointer"
               >
                 {adminAuthBusy ? 'Checking...' : 'Sign In'}
               </button>
             </div>
           </form>
-        </div>
-      )}
-
-      {showPostLaunchNotice && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Admin Assistant Notice"
-          onClick={() => setShowPostLaunchNotice(false)}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm rounded-xl border border-white/20 bg-[#0A101E] p-6 shadow-2xl flex flex-col gap-4"
-          >
-            <h3 className="font-display text-xl font-black italic uppercase text-white">
-              Admin Tools Closed
-            </h3>
-            <p className="font-body text-sm text-[#CBD5E1]">
-              Starting 1 January 2027 (PKT), the Admin Login and Assistant panel are disabled for normal players. Full offline and online football gameplay remains available anytime.
-            </p>
-            <button
-              type="button"
-              onClick={() => setShowPostLaunchNotice(false)}
-              className="self-end min-h-[44px] px-5 py-2 rounded-lg bg-[#FBBF24] text-[#050811] font-display text-xs font-black italic uppercase cursor-pointer"
-            >
-              OK
-            </button>
-          </div>
         </div>
       )}
     </div>

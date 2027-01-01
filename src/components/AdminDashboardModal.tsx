@@ -85,17 +85,17 @@ function createWelcomeMessage(): AssistantMessage {
   return {
     id: 'welcome',
     role: 'assistant',
-    text: 'IK FC 27 Admin Assistant is ready. Ask about live players, match activity, club popularity, Ronaldo vs Messi stats, FPS health, updates, or troubleshooting.',
+    text: 'Assalam-o-Alaikum Ibrahim! Your private IK FC 27 AI Admin Assistant is live. Write in English or Roman Urdu — ask about live players, performance, bugs, updates, or ideas for your game.',
     ts: formatPktTime(Date.now()),
   };
 }
 
 const QUICK_PROMPTS = [
   'Give me a full summary',
-  'Who is online right now?',
+  'Abhi kitne players online hain?',
   'Performance & FPS health report',
   'Ronaldo vs Messi popularity',
-  'Most popular club',
+  'What should I improve next?',
   'Any errors or warnings?',
 ];
 
@@ -270,6 +270,13 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
     }
     soundFx.playClick();
     setAssistantInput('');
+    const historyPayload = messages
+      .filter((m) => m.id !== 'welcome')
+      .slice(-14)
+      .map((m) => ({
+        role: m.role === 'admin' ? ('user' as const) : ('model' as const),
+        text: m.text,
+      }));
     setMessages((prev) => [
       ...prev,
       { id: `u_${Date.now()}`, role: 'admin', text: q, ts: formatPktTime(Date.now()) },
@@ -283,17 +290,31 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
           Authorization: `Bearer ${token}`,
           'X-Requested-With': 'ikfc-admin',
         },
-        body: JSON.stringify({ query: q }),
+        body: JSON.stringify({ query: q, history: historyPayload }),
       });
       if (res.status === 401) {
         setNeedsReauth(true);
         return;
       }
       const data = (await res.json()) as {
+        ok?: boolean;
         answer?: string;
+        error?: string;
         metrics?: { label: string; value: string }[];
         recommendations?: string[];
       };
+      if (!res.ok || data.ok === false) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `err_${Date.now()}`,
+            role: 'assistant',
+            text: data.error || 'AI Assistant could not respond right now. Please try again.',
+            ts: formatPktTime(Date.now()),
+          },
+        ]);
+        return;
+      }
       setMessages((prev) => [
         ...prev,
         {
@@ -311,7 +332,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
         {
           id: `e_${Date.now()}`,
           role: 'assistant',
-          text: 'Could not reach the server to analyze live player data right now.',
+          text: 'Could not reach the server. Check your internet connection and try again.',
           ts: formatPktTime(Date.now()),
         },
       ]);
@@ -863,6 +884,16 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                         <div className="mt-1.5 text-[9px] font-mono text-dark-on-surface-variant">{m.ts}</div>
                       </div>
                     ))}
+                    {assistantBusy && (
+                      <div className="self-start rounded-xl px-4 py-3 bg-[#0d1426] border border-amber-400/30 text-amber-200 text-xs flex items-center gap-2">
+                        <span className="inline-flex gap-1" aria-hidden="true">
+                          <span className="w-1.5 h-1.5 rounded-full bg-amber-300 animate-bounce" />
+                          <span className="w-1.5 h-1.5 rounded-full bg-amber-300 animate-bounce [animation-delay:120ms]" />
+                          <span className="w-1.5 h-1.5 rounded-full bg-amber-300 animate-bounce [animation-delay:240ms]" />
+                        </span>
+                        <span>Thinking...</span>
+                      </div>
+                    )}
                     <div ref={chatEndRef} />
                   </div>
 
@@ -877,15 +908,15 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                       type="text"
                       value={assistantInput}
                       onChange={(e) => setAssistantInput(e.target.value)}
-                      placeholder="Ask the Global Admin Assistant about players, goals, clubs, FPS, or errors..."
-                      className="flex-1 rounded-lg border border-dark-outline-variant bg-[#0d1426] px-3.5 py-2.5 text-xs text-white focus:border-amber-400 focus:outline-none"
+                      placeholder="Write in English or Roman Urdu... (e.g. Game ki speed kaisi hai?)"
+                      className="flex-1 min-h-[44px] rounded-lg border border-dark-outline-variant bg-[#0d1426] px-3.5 py-2.5 text-xs text-white focus:border-amber-400 focus:outline-none"
                     />
                     <button
                       type="submit"
                       disabled={assistantBusy || !assistantInput.trim()}
-                      className="px-4 py-2.5 rounded-lg bg-amber-400 hover:bg-amber-300 disabled:opacity-50 text-[#080e1d] font-label text-xs font-bold uppercase cursor-pointer"
+                      className="min-h-[44px] px-4 py-2.5 rounded-lg bg-amber-400 hover:bg-amber-300 disabled:opacity-50 text-[#080e1d] font-label text-xs font-bold uppercase cursor-pointer"
                     >
-                      {assistantBusy ? '...' : 'Ask'}
+                      {assistantBusy ? '...' : 'Send'}
                     </button>
                   </form>
                 </div>

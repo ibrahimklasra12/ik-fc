@@ -414,8 +414,8 @@ export async function downloadAndVerifyOfflinePack(
     currentFile: storageInsufficient
       ? 'Not enough storage space. Free up space and retry.'
       : verified
-      ? 'Your IK FC 27 game is downloaded successfully. You can now play offline.'
-      : 'Download paused. Tap Retry to resume remaining files.',
+      ? 'IK FC 27 IS READY TO PLAY OFFLINE! Your complete game has been installed. Enjoy playing without an internet connection!'
+      : 'Download paused. Tap Resume Installation to finish remaining files.',
     storageInsufficient,
     storageInfo: updatedStorage ?? storageInfo,
     verified,
